@@ -1,5 +1,5 @@
 ---
-year: 2025
+year: 2024
 status: active
 category: hardware
 cover: /assets/projects/mister-fpga/cover.jpg
