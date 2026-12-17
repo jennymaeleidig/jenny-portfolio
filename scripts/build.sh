@@ -83,8 +83,9 @@ EOF
 
 # The generator invoked below is vendored, not copied into this script:
 # Conrado Patricio Ambrosio (hmngwy), "jenny: a bash-based static blog
-# generator", v1.2.5, commit 6242518, MIT, byte-identical at vendor/jenny;
-# its notice is vendor/jenny/LICENSE.txt and its pin VERSION.
+# generator", v1.2.5, commit 6242518, MIT, at vendor/jenny (patched locally
+# to validate tag tokens and remove eval); its notice is
+# vendor/jenny/LICENSE.txt and its pin VERSION.
 (
   cd "$staging"
   SUPPRESS_UTILS_WARN=1 "$root/vendor/jenny/bin/jenny" -n
