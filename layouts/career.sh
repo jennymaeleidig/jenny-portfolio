@@ -33,6 +33,45 @@ if [[ -n $section ]] && ! vocabulary_has career-sections "$section"; then
   exit 1
 fi
 
+# Resolve a path canonically (following symlinks) without requiring GNU realpath.
+resolve_path() {
+  local target=$1 dir base link hops=0
+  while [[ -L $target ]]; do
+    ((++hops <= 40)) || return 1
+    link=$(readlink "$target") || return 1
+    if [[ $link == /* ]]; then
+      target=$link
+    else
+      target="$(dirname -- "$target")/$link"
+    fi
+  done
+  dir=$(cd -P -- "$(dirname -- "$target")" 2>/dev/null && pwd -P) || return 1
+  base=$(basename -- "$target")
+  if [[ $dir == "/" ]]; then
+    printf '/%s\n' "$base"
+  else
+    printf '%s/%s\n' "$dir" "$base"
+  fi
+}
+
+# Verify that a career disclosure body file resolves to a regular .md file
+# inside $career_dir before reading it.
+validate_career_body_file() {
+  local file=$1 resolved_dir resolved_file
+  resolved_dir=$(cd -P -- "$career_dir" 2>/dev/null && pwd -P) || {
+    echo "error: career directory does not exist: $career_dir" >&2
+    return 1
+  }
+  resolved_file=$(resolve_path "$file") || {
+    echo "error: invalid career body file: $file" >&2
+    return 1
+  }
+  if [[ ! -f $resolved_file || $resolved_file != "$resolved_dir"/*.md ]]; then
+    echo "error: career body file must be a regular .md file inside $career_dir: $file" >&2
+    return 1
+  fi
+}
+
 # One entry in the career record: the index line the reader scans, then
 # location, dates and an optional note, then the entry's prose when it has a
 # body. Education has no body, so it passes an empty body field.
@@ -50,6 +89,7 @@ career_disclosure() {
   fi
   printf '</p>\n'
   if [[ -n $file ]]; then
+    validate_career_body_file "$file" || return 1
     printf '            <div class="prose career-body">\n'
     markdown_body "$file"
     printf '            </div>\n'
