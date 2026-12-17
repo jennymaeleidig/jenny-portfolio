@@ -1,3 +1,8 @@
+---
+name: "Jenny Leidig Portfolio"
+description: "Monospace-web editorial sheet over a pixel-art sky with sharp 2px rules, burnt-orange accents, and a seven-square palette strip."
+---
+
 # Design System: Jenny Leidig Portfolio
 
 Locked to the live site built from `assets/site.css`, `layouts/*.sh`, and `scripts/build.sh` (2026-12-17). This is a monospace-web editorial sheet: a single paper strip of Commit Mono text over a pixelated sky, with sharp 2px rules, no rounded corners, and a seven-square palette strip as the only chrome.
@@ -7,7 +12,7 @@ Locked to the live site built from `assets/site.css`, `layouts/*.sh`, and `scrip
 - **Core metaphor**: A sheet of paper printed with monospace type, pinned over a pixel-art sky. The page is one centered "sheet" (`max-width: 80ch`) with a `2px` border; navigation, tables, and prose are typeset like a printed terminal, not a card-based SaaS dashboard.
 - **Light theme (default)**: Warm off-white paper (`#f4f4ed`) with near-black olive ink (`#14140f`), burnt-orange accents, and a pale-to-deep blue sky gradient behind the sheet. `color-scheme: light`.
 - **Dark theme (`:root[data-theme="dark"]`)**: Muted warm charcoal paper (`#4a484b`) with warm light ink (`#ddd0c5`), peach accents (`#ffab77`), and a dusk sky that darkens to `#1b1a16`.
-- **Background sky layer**: Fixed full-viewport `.sky` behind the sheet; light gradient `sky-1 -> paper` at 55%, dark overlay `sky-4 -> paper`. Canvas/pixel-art cloud animation sits above it; static SVG posters are the no-JS fallback. It never takes layout space.
+- **Background sky layer**: Fixed full-viewport `.sky` behind the sheet, `aria-hidden`, pointer-events none, never taking layout space; light gradient `sky-1 -> paper` at 55%, dark overlay `sky-4 -> paper`. A pixel-art canvas of dithered clouds drifts above it, with stars tinting only the clear band as the dark ramp fades in and birds fading out; static SVG posters are the fallbacks. See section 6.
 - **Density**: Comfortable single-column reading rhythm on a 24px baseline, with a narrow 80-character measure. Tables and grids are compact and ruled; no empty decorative containers.
 - **Materiality**: Flat surfaces, 2px borders, no shadows except focus rings, no rounded corners, no gradients on components. Color does the structural work: `sky-4` for major bars (header/footer/tabs/filters), `sky-2` for row/card/sheet rules, `ink` for catalogue table cells, `accent` for links.
 
@@ -42,9 +47,34 @@ All color tokens are CSS custom properties on `:root`, registered via `@property
 - **Selection**: background `--accent-bright`, color `--ink` (dark theme text `--sky-4`).
 - **Print palette**: Light tokens pinned even in dark mode (`paper #fff`, `ink #000`, accent `#b83d05`, accent-bright `#ff9767`, sky-1 `#dfe5e7`, sky-2 `#c5d5e5`, sky-3 `#9ec8e4`, sky-4 `#2157cc`), `1px` borders, `16px` line-height, Letter page with `0.45in` margin.
 
+```yaml
+colors:
+  light:
+    paper: "#f4f4ed"
+    ink: "#14140f"
+    accent: "#b83d05"
+    accent-bright: "#ff9767"
+    muted: "#4f4f4a"
+    sky-1: "#dfe5e7"
+    sky-2: "#c5d5e5"
+    sky-3: "#9ec8e4"
+    sky-4: "#2157cc"
+  dark:
+    paper: "#4a484b"
+    ink: "#ddd0c5"
+    accent: "#ffab77"
+    accent-bright: "#f8cd70"
+    muted: "#b0a79f"
+    sky-1: "#c0bbac"
+    sky-2: "#777578"
+    sky-3: "#414042"
+    sky-4: "#1b1a16"
+```
+
 ## 3. Typography Rules
 
-- **Primary / only typeface**: `"Commit Mono"`, self-hosted variable WOFF2 at `/assets/fonts/CommitMonoV143-VF.woff2`, weight range `200 700`, `font-display: block`, with fallback `ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`. Italic is an oblique variant via `font-variation-settings: "ital" 1`. Monospace everywhere, including headings, metadata, tables, code, and numerals; no proportional display face.
+- **Primary / only typeface**: `"Commit Mono"`, self-hosted variable WOFF2 at `/assets/fonts/CommitMonoV143-VF.woff2`, weight range `200 700`, `font-display: block`, with fallback `"Fira Code", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`. Italic is an oblique variant via `font-variation-settings: "ital" 1`. Monospace everywhere, including headings, metadata, tables, code, and numerals; no proportional display face.
+- **Bundled font file**: The variable font is stored as a Stitch project file at `fonts/CommitMonoV143-VF.woff2` (uploaded from `assets/fonts/CommitMonoV143-VF.woff2`). Reference it from screen HTML with `@font-face { font-family: "Commit Mono"; src: url("../../fonts/CommitMonoV143-VF.woff2") format("woff2"); font-weight: 200 700; font-style: normal; font-display: block; }` and tell the Stitch agent to use the bundled file rather than a substitute monospace font.
 - **Weights**: Regular `400` (body, prose), Medium `500` (header/nav, tab/filter links, link lists, table first column in Now, catalogue titles, summary, `strong` and `th` use bold instead), Bold `600` (headings `h1`–`h6`, `strong`/`b`/`th`, card titles). Global reset resets all elements to `400` before component rules.
 - **Base metrics**: `16px` root font size, `--line-height: 1.5rem` (`24px`), `tabular-nums lining-nums`, normal letter-spacing.
 - **Display / H1**: `2rem` (`32px`), `font-weight: 600`, `line-height: 3rem` (`48px`), uppercase, margin-top `3rem`, margin-bottom `0` with a single `1.5rem` step to the first following child (`main h1 + * { margin-top: 1.5rem }`).
@@ -56,6 +86,47 @@ All color tokens are CSS custom properties on `:root`, registered via `@property
 - **Card blurb / catalogue blurb / tags / links lists / career dates / code / footer**: `0.875rem` (`14px`). Tags use muted secondary color and are set on one line with `·` separators (`1ch` margin each side).
 - **Code / pre**: `0.875rem` (`14px`), same monospace family. Inline `code` weight `500` on `sky-3`; `pre` padding `24px` on `sky-1`, `white-space: pre`, horizontal scroll.
 - **Headings rhythm**: Default heading margin `48px` top, `24px` bottom. `nav + *` and its first child collapse to `margin-top: 0` so the first content block sits directly under the bar.
+- **Token fallback note**: `"Commit Mono"` (from the bundled `fonts/CommitMonoV143-VF.woff2`) is the canonical, correct typeface for all screens and components. The `typography:` YAML tokens below list `"Fira Code"` as the Google Fonts fallback so the Design System Visualizer renders a matching monospace preview.
+
+```yaml
+typography:
+  display-lg:
+    fontFamily: "Fira Code"
+    fontSize: 32px
+    fontWeight: 600
+    lineHeight: 48px
+    letterSpacing: 0px
+  headline-sm:
+    fontFamily: "Fira Code"
+    fontSize: 16px
+    fontWeight: 600
+    lineHeight: 24px
+    letterSpacing: 0px
+  body-md:
+    fontFamily: "Fira Code"
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 24px
+    letterSpacing: 0px
+  body-sm:
+    fontFamily: "Fira Code"
+    fontSize: 14px
+    fontWeight: 400
+    lineHeight: 24px
+    letterSpacing: 0px
+  label-lg:
+    fontFamily: "Fira Code"
+    fontSize: 14px
+    fontWeight: 500
+    lineHeight: 24px
+    letterSpacing: 0.04em
+  label-sm:
+    fontFamily: "Fira Code"
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 24px
+    letterSpacing: 0px
+```
 
 ## 4. Component Stylings
 
@@ -88,7 +159,47 @@ All color tokens are CSS custom properties on `:root`, registered via `@property
   - `≤360px`: Footer drops to `0.625rem` so its justified line still fits.
 - **Print**: Light palette always, black on white, `8pt` base, `16px` line-height (reset), `1px` borders, `body` max-width none, sheet border/padding removed, sky/nav/tab-bar/footer hidden, career disclosures forced open, Letter page `0.45in` margins, `break-inside: avoid` on disclosures, `break-after: avoid` on headings.
 
-## 6. Design System Notes for Stitch Generation
+```yaml
+spacing:
+  step-xs: 6px
+  step-sm: 12px
+  step-md: 24px
+  step-lg: 36px
+  step-xl: 48px
+```
+
+```yaml
+rounded:
+  none: 0px
+  DEFAULT: 0px
+```
+
+```yaml
+motion:
+  theme-swap:
+    duration: 640ms
+    delay: 0ms
+    timingFunction: cubic-bezier(0.33333, 0, 0.66667, 1)
+```
+
+## 6. Background, Sky & Stars
+
+The sky is the only full-bleed visual outside the paper sheet; it is decorative chrome (`aria-hidden="true"`), never a content surface, and `display: none` in print. It is generated from `assets/sky-config.mjs`, `assets/sky-core.mjs`, `assets/sky-field.mjs`, `assets/sky-stars.mjs`, `assets/sky-birds.mjs`, `assets/sky-tone.mjs`, and the renderers `assets/sky-renderer.mjs` / `assets/sky-webgl.mjs`, with the browser loop in `assets/sky.js`.
+
+- **DOM and layer stack**: `.sky` is `position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none`. Its own background is the light gradient `linear-gradient(180deg, var(--sky-1) 0%, var(--paper) 55%)`; `.sky::after` sits at `z-index: -2` with the dark gradient `linear-gradient(180deg, var(--sky-4) 0%, var(--paper) 55%)` and `opacity: 0`, switching to `opacity: 1` under `:root[data-theme="dark"]`. The dark half is an overlay (not a second background) so it can crossfade; both gradients sit behind the canvas. The canvas is `position: fixed; top: 0; left: 0; z-index: -1; image-rendering: pixelated` and the poster is the same box at `z-index: -2` with `object-fit: cover; image-rendering: pixelated`. Markup is `<div class="sky" aria-hidden="true"><noscript><img class="sky-poster" src="/assets/sky-poster.svg" alt="" width="1440" height="900"></noscript><canvas class="sky-canvas"></canvas></div>`, loaded before the sheet, with `/assets/sky.js` as a module after content.
+- **Pixel block**: Canvas and poster share `cell: 2` CSS px per block, snapped to whole device pixels (`round(cell * dpr) / dpr`), with a grid of `ceil(viewportWidth / cellPx)` columns by `ceil(viewportHeight / cellPx)` rows. The canvas is sized explicitly to exact multiples of the block, so nothing is fractionally stretched; every edge is a hard 2px (×DPR) square block with no anti-aliasing. On a 1440×900 poster that is a 720×450 block grid.
+- **Ramp and theme crossing**: The field and stars only emit colours from the active four-tone ramp. Light ramp, lightest to deepest: `#DFE5E7`, `#C5D5E5`, `#9EC8E4`, `#2157CC` (the `--sky-1..4` tokens). Dark ramp: `#C0BBAC`, `#777578`, `#414042`, `#1B1A16` (the dark `--sky-1..4` tokens). Theme switching interpolates the two ramps channel by channel with a smoothstep over `640ms` (`TRANSITION_MS`, equal to the palette strip's wheel turn `TURN_MS`) so the clouds cross from day to dusk instead of cutting; a mid-flight toggle continues from the current mix, and reduced motion, a hidden tab, or an off-screen sky settles in one frame. Theme choice is stored in `localStorage` under `theme`; light is the default and the site does not follow `prefers-color-scheme`.
+- **Cloud field**: A deterministic integer-hash, x-periodic value-noise field at `scale: 260px` with three-octave fBm, contrast `gain: 2.1`, coverage `sky: 87` and `stark: 77`, bottom falloff `54`, vertical pan `offsetY: -220px`, and a slower two-octave evolution field (`evolve: 60`, `evolveSpeed: 30`, `evolveScale: 340px`, `evolveTilt: 13`) that makes cloud masses swell and thin unevenly. The field drifts continuously at `speed: 20` CSS px/s (wrapping seamlessly in x), and `warp: 51` / `warpSpeed: 9` bends the masses. Values are quantised to `tones: 4` ramp bands with a 4×4 Bayer ordered dither at `dither: 20%`, producing hard stepped cloud bands rather than soft gradients; the cloud pass covers the field and the clear sky is the deepest ramp colour (band 0).
+- **Stars (dark / dusk only)**: The star layer is enabled only when the dark mix is greater than 0, fading in with the darkening clear band; it paints only on band 0 (clear sky), so clouds occlude it and stars dissolve into the dithered cloud edge. Stars sit on a viewport-anchored jittered grid with `starCell: 67px` spacing and `starDensity: 67%`; each is a single block, a two-block pair (`starMedium: 27%`), or a five-block plus with `starLarge: 12%` (a centre, four arms, and four dim corners at 52% edge brightness). Core tints are white `#DDD0C5` (dark ink) or yellow `#F8CD70` (dark accent-bright) with `starYellow: 37%` yellow; the shared dim edge is `#C0BBAC` (dark `--sky-1`). Peak brightness is `starBright: 90%` with per-star variance, and ordered dither `starDither: 24%` straddles the two intensity thresholds (`0.28`, `0.5`). Twinkle is `starTwinkle: 70%` deep at `starTwinkleSpeed: 220%`, only on stars at or above `starTwinkleSize: 2` (medium and large), driven by three incommensurate sines (periods 7.3, 3.1, 11.7s) that dim from resting brightness and are quantised to three held levels with a 0.25s hold plus a deadband, so large stars never shed and regain arms block by block.
+- **Birds**: Light theme only — the bird layer fades out to zero as the dark mix reaches 1. A near layer of 3 larger, faster birds drifts in front of the clouds, and a far layer of 6 smaller, slower birds is occluded by the cloud bands. Wings are dithered pixel shapes that advance whole blocks at a time (snapped, not smooth), with wing beats around 12 per minute. `birds: 0` hides the layer entirely. The birds never appear in the dark theme's final state; the dark poster therefore carries clouds and stars without birds.
+- **Randomness and persistence**: Each real page load draws a fresh `seed` for the sky and a separate `birdSeed` via `crypto.getRandomValues`, so every visit gets its own sky; internal navigation preserves the same sky and birds. A resize rebuilds the scene at the new grid, keeping drift continuous when the block size changes, and a resize only reveals new cells rather than moving existing stars.
+- **Renderers**: WebGL2 (`assets/sky-webgl.mjs`) is preferred in production and paints the whole scene in one fragment pass from baked field, evolution and star textures; the CPU 2D renderer (`assets/sky-renderer.mjs`, composed through `renderFrame` in `sky-core.mjs`) is the canonical reference and is used when `prefers-reduced-motion: reduce` is set at load or in a `SKY_LEVERS=1` build. A GPU context loss stops the loop and a restore rebuilds the same seeded sky. If no drawing context is available at all, `.sky--fallback` hides the canvas and paints `sky-poster.svg` over the light gradient, with `sky-poster-dark.svg` replacing it through the `.sky::after` dark overlay.
+- **Static poster fallbacks**: `assets/sky-poster.svg` and `assets/sky-poster-dark.svg` are generated by `node scripts/sky-poster.mjs` from the same core at a 1440×900 frame (720×450 blocks), time 0, shipped `SKY_DEFAULTS`, the light or dark palette, and the bundled PNG embedded as a data URI with a `sha256` metadata hash; tests recompute the hashes so the posters cannot go stale. They are static captures of the pixel sky, including cloud bands, stars (dark), and birds (light). Without JavaScript, the light poster is the `<noscript>` fallback; the poster in the build is also extracted to the 720×450 share card `assets/sky-poster.png` and is always the light poster. Never hand-edit the posters; regenerate them from the core.
+- **Motion and lifecycle**: The frame loop caps at `maxFps: 24`, stops while the tab is hidden or the canvas is off-screen (IntersectionObserver), and stops on WebGL context loss; it resumes without reseeding. Under `prefers-reduced-motion: reduce`, the sky renders a still frame and theme changes resolve instantly, so motion is decorative and never required to read the page. The sky never takes layout space, never overlaps the sheet's text (the sheet is opaque `--paper` with a 2px `--sky-2` border), and never captures pointer events.
+- **Tuning**: The shipped visual defaults live in `SKY_DEFAULTS` (`assets/sky-config.mjs`); a `SKY_LEVERS=1` dev build adds `data-sky-levers` to `<body>` and loads `assets/sky-levers.mjs` for live tuning, while production emits neither. `offsetY` is limited to ±400px so the field's vertical margin covers the pan without wrapping. `starCell`, `starDensity`, `starMedium`, `starLarge`, `starYellow`, `starBright`, `starDither`, `starTwinkle`, `starTwinkleSpeed`, and `starTwinkleSize` are the star vocabulary; `scale`, `gain`, `speed`, `falloff`, `dither`, `sky`, `stark`, `evolve*`, `warp*`, `cell`, and `tones` are the cloud vocabulary.
+- **Background generation rules**: Build the page as a centered opaque paper sheet over a fixed, non-interactive full-viewport pixel sky. In light theme, draw a pale-to-deep blue sky (`--sky-1` at top fading to paper at 55%) with coarse 2px dithered cloud bands in the four light sky tones and sparse dark pixel birds; do not add soft gradients, blurs, photographic clouds, glows, or rounded shapes to the sky. In dark theme, cross the entire ramp to the dark four tones (`#C0BBAC` → `#777578` → `#414042` → `#1B1A16`), keep the same dithered cloud field, remove the birds, and tint stars in the clear band — mostly `#DDD0C5` white with some `#F8CD70` yellow cores and `#C0BBAC` dim edges, on a ~67px jittered grid, with single-block, two-block, and plus-shaped five-block stars. Keep the sheet's `2px solid var(--sky-2)` border and opaque `--paper` fill clearly readable over the sky at both the 1280×800 target and mobile widths; the sky is atmosphere only and must never compete with text or introduce a second typeface, icon set, or non-pixel motif.
+
+## 7. Design System Notes for Stitch Generation
 
 - **Atmosphere keywords**: Monospace editorial terminal, printed paper sheet over pixel-art sky, 80ch reading measure, 2px ruled grid, sharp corners, no shadows, no rounded cards, burnt-orange links on warm off-white paper, self-hosted Commit Mono, seven-square palette strip, light/dark sky swap, retro computing zine, technical catalogue, deliberate slowness.
 - **Canonical color names + hex (light / dark)**:
@@ -106,3 +217,15 @@ All color tokens are CSS custom properties on `:root`, registered via `@property
   - "A centered 80ch monospace editorial sheet on a pale blue pixel-cloud sky, `2px solid #c5d5e5` border, `24px 3ch` padding, uppercase header with accent nav links and a seven-square color strip at top-right, thin `2px solid #2157cc` rule underneath; body uses `16px/24px` Commit Mono in `#14140f` on `#f4f4ed` paper."
   - "A project catalogue table built from `2px solid #2157cc` tab and filter bars with active tab in `#14140f`, followed by a full-width table whose cells are ruled with `2px solid #14140f` and whose rows end in `2px solid #c5d5e5`; 6ch year column, 10ch category column, bold project titles, 14px blurbs, no cell padding beyond 12px vertical and 0.5ch horizontal, no rounded corners."
   - "A project detail article: 2rem uppercase H1, metadata line in `0.875rem` muted ink, a 2px `#c5d5e5`-bordered cover image, prose in `16px/24px` Commit Mono with burnt-orange `#b83d05` underlined links, a ruled links band bounded by `2px solid #c5d5e5` rules, and a muted dot-separated tag line closing the article; dark mode swaps to warm charcoal `#4a484b` paper, `#ddd0c5` ink, and `#ffab77` accents."
+
+## Components
+
+Component implementations live as individual HTML sticker sheet files in
+`components/`. Each file contains the canonical, styled HTML components with
+`<!-- COMPONENT: name -->` comment markers. Read each file before use.
+
+- **Accordion** → `@components/accordion.html` — `accordion-single`, `accordion-group`
+- **Card** → `@components/card.html` — `card-elevated`, `card-action`, `card-interactive`, `card-interactive-2`
+- **Table** → `@components/table.html` — `table-standard`, `table-interactive`, `table-selectable`
+- **Tabs** → `@components/tabs.html` — `tabs-horizontal`, `tabs-with-icon`
+- **Typography** → `@components/typography.html` — `typography-display`, `typography-body`, `typography-label`
