@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "github":{
+    "github": {
       "enabled": true
     },
     "playwright": {
@@ -8,7 +8,9 @@
     },
     "chrome-devtools": {
       "enabled": true
+    },
+    "stitch": {
+      "enabled": true
     }
   }
 }
-

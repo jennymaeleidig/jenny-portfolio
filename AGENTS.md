@@ -2,11 +2,11 @@
 
 ### Issue tracker
 
-Issues live as GitHub issues in `jennymaeleidig/jenny-portfolio`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in Linear workspace `jennymaeleidig` (team `JEN`, project `portfolio`), managed with the `linear_jennymaeleidig` MCP server. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+Five-role vocabulary mapped to Linear labels: `Needs Triage`, `Needs Info`, `Agent Ready`, `Human Only`, `Wont Fix`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
