@@ -79,23 +79,39 @@ date_range() {
   printf '%s – %s' "$(date_label "$start")" "$(date_label "$end")"
 }
 
+# Reject record delimiters (\037) and tab (\t) before serializing a career row.
+career_check_field() {
+  local file=$1 key=$2 value=$3
+  case $value in
+    *$'\037'* | *$'\t'*)
+      echo "error: $file: career field '$key' contains a forbidden control character" >&2
+      return 1
+      ;;
+  esac
+}
+
 # One role's declared fields, read once.
 career_role_row() {
   local file=$1 identity=$2
-  local group='' title='' location='' start='' end='' key value
-  while IFS=$'\t' read -r key value; do
-    case $key in
-      "$identity") group=$value ;;
-      title) title=$value ;;
-      location) location=$value ;;
-      start) start=$value ;;
-      end) end=$value ;;
-      *)
-        echo "error: $file: unknown career field '$key'" >&2
-        return 1
-        ;;
-    esac
-  done < <(frontmatter_scalars "$file")
+  local group='' title='' location='' start='' end='' key value scalars
+  career_check_field "$file" file "$file" || return 1
+  scalars=$(frontmatter_scalars "$file") || return 1
+  if [[ -n $scalars ]]; then
+    while IFS=$'\t' read -r key value; do
+      career_check_field "$file" "$key" "$value" || return 1
+      case $key in
+        "$identity") group=$value ;;
+        title) title=$value ;;
+        location) location=$value ;;
+        start) start=$value ;;
+        end) end=$value ;;
+        *)
+          echo "error: $file: unknown career field '$key'" >&2
+          return 1
+          ;;
+      esac
+    done <<< "$scalars"
+  fi
   printf '%s\037%s\037%s\037%s\037%s\037%s\n' \
     "$group" "$title" "$location" "$start" "$end" "$file"
 }
@@ -145,21 +161,25 @@ career_role_records() {
 # One qualification's declared fields, read once.
 career_education_row() {
   local file=$1
-  local institution='' location='' degree='' start='' end='' note='' key value
-  while IFS=$'\t' read -r key value; do
-    case $key in
-      institution) institution=$value ;;
-      location) location=$value ;;
-      degree) degree=$value ;;
-      start) start=$value ;;
-      end) end=$value ;;
-      note) note=$value ;;
-      *)
-        echo "error: $file: unknown career field '$key'" >&2
-        return 1
-        ;;
-    esac
-  done < <(frontmatter_scalars "$file")
+  local institution='' location='' degree='' start='' end='' note='' key value scalars
+  scalars=$(frontmatter_scalars "$file") || return 1
+  if [[ -n $scalars ]]; then
+    while IFS=$'\t' read -r key value; do
+      career_check_field "$file" "$key" "$value" || return 1
+      case $key in
+        institution) institution=$value ;;
+        location) location=$value ;;
+        degree) degree=$value ;;
+        start) start=$value ;;
+        end) end=$value ;;
+        note) note=$value ;;
+        *)
+          echo "error: $file: unknown career field '$key'" >&2
+          return 1
+          ;;
+      esac
+    done <<< "$scalars"
+  fi
   printf '%s\037%s\037%s\037%s\037%s\037%s\n' \
     "$institution" "$location" "$degree" "$start" "$end" "$note"
 }

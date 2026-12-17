@@ -72,6 +72,9 @@ frontmatter_records() {
       }
       return out
     }
+    function has_control(s) {
+      return (s ~ /[\001-\037\177]/)
+    }
     # One field of a link record. The prefix names the field; everything after
     # it is the quoted scalar. Returns a sentinel when the scalar is malformed
     # or carries a control character, which strict YAML refuses.
@@ -81,7 +84,7 @@ frontmatter_records() {
       value_error = 0
       value = quoted(value)
       if (value_error) return "\001"
-      if (value ~ /[\001-\037\177]/) return "\001"
+      if (has_control(value)) return "\001"
       return value
     }
     NR == 1 && $0 == "---" { capture = 1; next }
@@ -160,12 +163,28 @@ frontmatter_records() {
         sub(/^[^:]*:[[:space:]]*/, "", value)
         if (key == "tags" && value ~ /^\[.*\]$/) {
           count = split(substr(value, 2, length(value) - 2), parts, ",")
+          bad_tag = 0
           for (i = 1; i <= count; i++) {
-            tag = unquote(parts[i])
-            if (tag != "") print "item\ttags\t" tag
+            tags_out[i] = unquote(parts[i])
+            if (has_control(tags_out[i])) {
+              bad_tag = 1
+              break
+            }
+          }
+          if (bad_tag) {
+            print "invalid\t" line
+          } else {
+            for (i = 1; i <= count; i++) {
+              if (tags_out[i] != "") print "item\ttags\t" tags_out[i]
+            }
           }
         } else {
-          print "scalar\t" key "\t" unquote(value)
+          value = unquote(value)
+          if (has_control(value)) {
+            print "invalid\t" line
+          } else {
+            print "scalar\t" key "\t" value
+          }
         }
         section = ""
         next
@@ -174,7 +193,12 @@ frontmatter_records() {
       if (section != "" && line ~ /^[[:space:]]+-[[:space:]]+/) {
         value = line
         sub(/^[[:space:]]+-[[:space:]]+/, "", value)
-        print "item\t" section "\t" unquote(value)
+        value = unquote(value)
+        if (has_control(value)) {
+          print "invalid\t" line
+        } else {
+          print "item\t" section "\t" value
+        }
         next
       }
 
@@ -184,7 +208,12 @@ frontmatter_records() {
         sub(/:.*/, "", subkey)
         value = line
         sub(/^[[:space:]]+[^:]*:[[:space:]]*/, "", value)
-        print "pair\t" section "\t" subkey "\t" unquote(value)
+        value = unquote(value)
+        if (has_control(value)) {
+          print "invalid\t" line
+        } else {
+          print "pair\t" section "\t" subkey "\t" value
+        }
         next
       }
 
@@ -200,14 +229,27 @@ frontmatter_records() {
 
 # Emit the top-level scalars as <key><TAB><value> records. Multi-field callers
 # read this stream once into locals instead of asking for each key in turn.
+# Any invalid frontmatter line fails with a clear error rather than being
+# silently dropped.
 frontmatter_scalars() {
-  frontmatter_records "$1" | awk -F'\t' '$1 == "scalar" { print $2 "\t" $3 }'
+  local file=$1
+  frontmatter_records "$file" | awk -F'\t' -v file="$file" '
+    $1 == "invalid" {
+      print "error: " file ": invalid frontmatter line: " substr($0, 9) > "/dev/stderr"
+      bad = 1
+      next
+    }
+    $1 == "scalar" { print $2 "\t" $3 }
+    END { if (bad) exit 1 }
+  '
 }
 
 # One frontmatter scalar, for callers that want a single fact. Empty when the
 # key is not there.
 frontmatter_value() {
-  frontmatter_scalars "$1" | awk -F'\t' -v want="$2" '$1 == want { print $2; exit }'
+  local scalars
+  scalars=$(frontmatter_scalars "$1") || return 1
+  printf '%s\n' "$scalars" | awk -F'\t' -v want="$2" '$1 == want { print $2; exit }'
 }
 
 # A page's body, dropping its frontmatter.

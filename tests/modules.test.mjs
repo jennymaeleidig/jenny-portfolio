@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -245,6 +252,69 @@ test("one scalar is read by name, and a missing key is empty", () => {
 test("a trailing carriage return never reaches a value", () => {
   const file = page("---\nkey: value\r\n---\n");
   assert.equal(shell(`frontmatter_value "${file}" key`), "value\n");
+});
+
+test("frontmatter records reject ASCII control characters in scalars, items and pairs", () => {
+  /** @type {Array<[string, string[], string]>} */
+  const cases = [
+    [
+      "scalar with unit separator",
+      ["note: Honors\x1f/etc/passwd"],
+      "invalid\tnote: Honors\x1f/etc/passwd\n",
+    ],
+    [
+      "quoted scalar with unit separator",
+      ['note: "Honors\x1f/etc/passwd"'],
+      'invalid\tnote: "Honors\x1f/etc/passwd"\n',
+    ],
+    [
+      "scalar with SOH control character",
+      ["title: bad\x01value"],
+      "invalid\ttitle: bad\x01value\n",
+    ],
+    [
+      "scalar with embedded tab",
+      ["title: two\twords"],
+      "invalid\ttitle: two\twords\n",
+    ],
+    [
+      "scalar with DEL control character",
+      ["title: bad\x7fvalue"],
+      "invalid\ttitle: bad\x7fvalue\n",
+    ],
+    [
+      "inline tags with control character",
+      ["tags: [good, bad\x1ftag]"],
+      "invalid\ttags: [good, bad\x1ftag]\n",
+    ],
+    [
+      "list item with control character",
+      ["tags:", "  - bad\x1fitem"],
+      "invalid\t  - bad\x1fitem\n",
+    ],
+    [
+      "mapping pair with control character",
+      ["meta:", "  key: bad\x1fvalue"],
+      "invalid\t  key: bad\x1fvalue\n",
+    ],
+  ];
+  for (const [name, lines, expected] of cases) {
+    const file = page(["---", ...lines, "---"].join("\n"));
+    assert.equal(shell(`frontmatter_records "${file}"`), expected, name);
+  }
+});
+
+test("frontmatter_scalars fails, naming the file, when a line is invalid", () => {
+  const file = page("---\nnote: Honors\x1f/tmp/outside\n---\n");
+  assert.throws(
+    () => shell(`frontmatter_scalars "${file}"`),
+    (error) => {
+      const failure = /** @type {{ stderr?: string, message?: string }} */ (
+        error
+      );
+      return /page\.md/.test(String(failure.stderr ?? failure.message));
+    },
+  );
 });
 
 test("a links list yields a title and url record per link", () => {
@@ -759,6 +829,109 @@ test("an unknown career field fails, naming the file", () => {
       return /typo\.md/.test(String(failure.stderr ?? failure.message));
     },
   );
+});
+
+test("career_check_field rejects unit separator and tab delimiters", () => {
+  assert.throws(() =>
+    shellIn(career, `career_check_field test.md note $'a\\037b'`),
+  );
+  assert.throws(() =>
+    shellIn(career, `career_check_field test.md note $'a\\tb'`),
+  );
+  assert.equal(shellIn(career, `career_check_field test.md note 'Honors'`), "");
+});
+
+test("scripts/build.sh rejects an education file with a unit-separator-injected note without reading outside files", () => {
+  const work = mkdtempSync(join(tmpdir(), "career-canary-"));
+  const canaryFile = join(work, "canary.txt");
+  const canaryMarker = "CANARY_LOCAL_FILE_READ_9f8a7b6c";
+  writeFileSync(canaryFile, `${canaryMarker}\n`);
+
+  const testCareerDir = join(work, "career");
+  careerEntry(
+    testCareerDir,
+    "experience",
+    "role",
+    "employer: Example Co\nlocation: Test City\ntitle: Engineer\nstart: 2024\nend: present",
+    "- Worked on projects.\n",
+  );
+  careerEntry(
+    testCareerDir,
+    "volunteering",
+    "org",
+    "organization: Example Org\nlocation: Test City\ntitle: Helper\nstart: 2023\nend: 2024",
+    "- Helped out.\n",
+  );
+  mkdirSync(join(testCareerDir, "education"), { recursive: true });
+  writeFileSync(join(testCareerDir, "skills.md"), "- **Languages:** Bash\n");
+  writeFileSync(
+    join(testCareerDir, "education", "canary-test.md"),
+    `---\ninstitution: Test University\nlocation: Test City\ndegree: BS\nstart: 2020\nend: 2024\nnote: Honors\x1f${canaryFile}\n---\n`,
+  );
+
+  const dist = join(work, "dist");
+  const result = spawnSync(join(root, "scripts", "build.sh"), [dist], {
+    cwd: root,
+    env: { ...process.env, CAREER_DIR: testCareerDir },
+    encoding: "utf8",
+  });
+
+  assert.notEqual(
+    result.status,
+    0,
+    "the build must reject an education file with a 0x1F control character",
+  );
+  assert.match(result.stderr, /canary-test\.md/);
+  for (const rel of [
+    join("work", "career", "index.html"),
+    join("work", "career", "education", "index.html"),
+  ]) {
+    const outPath = join(dist, rel);
+    if (existsSync(outPath)) {
+      assert.doesNotMatch(
+        readFileSync(outPath, "utf8"),
+        /CANARY_LOCAL_FILE_READ_9f8a7b6c/,
+      );
+    }
+  }
+});
+
+test("scripts/build.sh rejects a career body file that resolves outside CAREER_DIR", () => {
+  const work = mkdtempSync(join(tmpdir(), "career-symlink-"));
+  const outsideFile = join(work, "outside.md");
+  const canaryMarker = "CANARY_SYMLINK_ESCAPE_9f8a7b6c";
+  writeFileSync(
+    outsideFile,
+    `---\nemployer: Outside\nlocation: Elsewhere\ntitle: Role\nstart: 2024\nend: 2025\n---\n${canaryMarker}\n`,
+  );
+
+  const testCareerDir = join(work, "career");
+  mkdirSync(join(testCareerDir, "experience"), { recursive: true });
+  mkdirSync(join(testCareerDir, "volunteering"), { recursive: true });
+  mkdirSync(join(testCareerDir, "education"), { recursive: true });
+  writeFileSync(join(testCareerDir, "skills.md"), "- **Languages:** Bash\n");
+  symlinkSync(outsideFile, join(testCareerDir, "experience", "escape.md"));
+
+  const dist = join(work, "dist");
+  const result = spawnSync(join(root, "scripts", "build.sh"), [dist], {
+    cwd: root,
+    env: { ...process.env, CAREER_DIR: testCareerDir },
+    encoding: "utf8",
+  });
+
+  assert.notEqual(
+    result.status,
+    0,
+    "the build must reject a career body file resolving outside CAREER_DIR",
+  );
+  assert.match(result.stderr, /escape\.md/);
+  const outPath = join(dist, "work", "career", "index.html");
+  if (existsSync(outPath)) {
+    assert.doesNotMatch(
+      readFileSync(outPath, "utf8"),
+      /CANARY_SYMLINK_ESCAPE_9f8a7b6c/,
+    );
+  }
 });
 
 test("the route table names every page the build emits, in one order", () => {
