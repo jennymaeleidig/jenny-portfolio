@@ -18,6 +18,12 @@ fail() {
   exit 1
 }
 
+# Match the ASCII control-character rule enforced by frontmatter.sh:L84
+# ([\001-\037\177], which includes \t, \n, \r, and the \037 record separator).
+has_control_chars() {
+  VAL=$1 LC_ALL=C awk 'BEGIN { exit (ENVIRON["VAL"] ~ /[\001-\037\177]/ ? 0 : 1) }'
+}
+
 count=0
 shopt -s nullglob
 
@@ -48,6 +54,9 @@ for file in "$content_dir"/*.md; do
   while IFS=$'\t' read -r kind key value extra; do
     case $kind in
       scalar)
+        if [[ -n $extra ]]; then
+          fail "$name" "'$key' cannot contain control characters"
+        fi
         case $key in
           year) year=$value ;;
           status) status=$value ;;
@@ -101,6 +110,9 @@ for file in "$content_dir"/*.md; do
   esac
 
   if [[ -n $cover ]]; then
+    if has_control_chars "$cover"; then
+      fail "$name" "'cover' cannot contain control characters"
+    fi
     [[ $cover == /* ]] || fail "$name" "'cover' must be an absolute path from /"
     if [[ -n $site_root && ! -f "$site_root$cover" ]]; then
       fail "$name" "'cover' does not exist: $cover"
@@ -112,6 +124,9 @@ for file in "$content_dir"/*.md; do
   # sidecar carries the facts, not the address.
   if [[ $category == articles ]]; then
     [[ -n $publication ]] || fail "$name" "articles need a 'publication' link"
+    if has_control_chars "$publication"; then
+      fail "$name" "'publication' cannot contain control characters"
+    fi
     is_http_url "$publication" || fail "$name" "'publication' must be an http(s) URL"
   elif [[ -n $publication ]]; then
     fail "$name" "'publication' is for articles; give this project a link instead"
@@ -127,12 +142,19 @@ for file in "$content_dir"/*.md; do
   if [[ -z $title ]]; then
     fail "$name" "missing '# Title' line"
   fi
+  if has_control_chars "$title"; then
+    fail "$name" "title cannot contain control characters"
+  fi
 
   # The opening paragraph after the H1 is the project's blurb: enough to make
   # a catalogue row worth clicking, and the only prose an article carries.
   blurb=$(printf '%s\n' "$body" | opening_paragraph)
   blurb_html=$(printf '%s\n' "$blurb" | render_markdown)
   blurb_text=$(printf '%s\n' "$blurb_html" | prose_text)
+
+  if has_control_chars "$blurb_html" || has_control_chars "$blurb_text"; then
+    fail "$name" "opening paragraph blurb cannot contain control characters or multiple lines"
+  fi
 
   mkdir -p "$meta_dir"
   {

@@ -13,11 +13,12 @@ slug=${POST_URL#/post/}
 slug=${slug%.html}
 
 facts=$(project_show "$slug" title category status year cover blurb_text)
-IFS=$'\037' read -r raw_title raw_category raw_status year cover blurb_text <<< "$facts"
+IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover blurb_text <<< "$facts"
 
 title=$(html_escape "$raw_title")
 category=$(html_escape "$raw_category")
 status=$(html_escape "$(vocabulary_label statuses "$raw_status")")
+year=$(html_escape "$raw_year")
 
 # A project page is the one route jenny renders rather than post-build.sh, so
 # it asks the route table for its address and indexability instead of spelling
