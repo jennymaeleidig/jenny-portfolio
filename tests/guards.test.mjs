@@ -1,7 +1,9 @@
 // The build's guards: the failures that must name their file
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build, buildFixture, writeProject } from "./support/site.mjs";
+import { build, buildFixture, root, writeProject } from "./support/site.mjs";
 
 test("the build fails, naming the file, when a required field is missing", () => {
   for (const missing of ["year", "status", "category"]) {
@@ -76,6 +78,113 @@ category: games`,
 
   assert.notEqual(result.status, 0, "the build must fail");
   assert.match(result.stderr, /Broadcast Live\.md/);
+});
+
+test("the build fails on a Tags: line with shell metacharacters and does not execute it", () => {
+  const content = mkdtempSync(join(tmpdir(), "portfolio-tags-cmdi-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-tags-cmdi-dist-"));
+  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-tags-canary-"));
+  const canaryPath = join(canaryDir, "cmdi-canary.txt");
+  const encodedPath = canaryPath.slice(1).split("/").join("${s}");
+  const payload = `x;s=$(pwd);s=\${s:0:1};echo\${IFS}injected>\${s}${encodedPath}`;
+
+  writeProject(
+    content,
+    "tagged-cmdi",
+    `year: 2026
+status: shipped
+category: software`,
+    `# Tagged CMDI\n\nOpening paragraph.\n\nTags: ${payload}\n`,
+  );
+
+  const result = buildFixture(content, dist);
+
+  assert.notEqual(result.status, 0, "the build must fail on a Tags: line");
+  assert.match(result.stderr, /tagged-cmdi\.md/);
+  assert.equal(
+    existsSync(canaryPath),
+    false,
+    "the build must not execute commands from a Tags: line",
+  );
+});
+
+test("the build fails on a Tags: line with path traversal and writes nothing outside staging", () => {
+  const content = mkdtempSync(join(tmpdir(), "portfolio-tags-traversal-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-tags-traversal-dist-"));
+  const probeDir = mkdtempSync(join(tmpdir(), "portfolio-tags-probe-"));
+  const escapeTarget = join(probeDir, "escape-canary");
+
+  writeProject(
+    content,
+    "tagged-traversal",
+    `year: 2026
+status: shipped
+category: software`,
+    `# Tagged Traversal\n\nOpening paragraph.\n\ntags: ../../../../..${escapeTarget}\n`,
+  );
+
+  const result = buildFixture(content, dist);
+
+  assert.notEqual(result.status, 0, "the build must fail on a tags: line");
+  assert.match(result.stderr, /tagged-traversal\.md/);
+  assert.equal(
+    existsSync(escapeTarget),
+    false,
+    "no file may be created outside the staging directory",
+  );
+});
+
+test("vendored jenny ignores unsafe tag tokens and generates valid tag indexes without eval", () => {
+  const staging = mkdtempSync(join(tmpdir(), "portfolio-jenny-direct-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-jenny-direct-dist-"));
+  const customTmp = mkdtempSync(join(tmpdir(), "portfolio-jenny-direct-tmp-"));
+  const canaryPath = join(customTmp, "direct-cmdi-canary.txt");
+  const escapePath = join(customTmp, "escape-canary");
+  const encodedPath = canaryPath.slice(1).split("/").join("${s}");
+  const payload = `x;s=$(pwd);s=\${s:0:1};echo\${IFS}injected>\${s}${encodedPath}`;
+
+  writeFileSync(
+    join(staging, ".blogrc"),
+    `export BLOG_HOST=https://example.com
+export SITE_HOST=https://example.com
+export BLOG_TITLE=Test
+export POSTS_PER_PAGE=100
+export SUPPRESS_UTILS_WARN=1
+export DIST=${JSON.stringify(dist)}
+export MARKDOWN_COMMAND="cmark-gfm"
+`,
+  );
+  writeFileSync(
+    join(staging, "2026-01-01 crafted.md"),
+    `# Crafted\n\nBody text.\n\nTags: valid-tag ../escape-canary ${payload}\n`,
+  );
+
+  const result = spawnSync(
+    join(root, "vendor", "jenny", "bin", "jenny"),
+    ["-n"],
+    {
+      cwd: staging,
+      env: { ...process.env, TMPDIR: customTmp, SUPPRESS_UTILS_WARN: "1" },
+      encoding: "utf8",
+    },
+  );
+
+  assert.equal(result.status, 0, `jenny failed: ${result.stderr}`);
+  assert.equal(
+    existsSync(canaryPath),
+    false,
+    "jenny must not execute shell commands from tag tokens",
+  );
+  assert.equal(
+    existsSync(escapePath),
+    false,
+    "jenny must not write tag files outside its temp directory",
+  );
+  assert.equal(
+    existsSync(join(dist, "tag", "valid-tag", "index.html")),
+    true,
+    "valid tag tokens should still generate a tag index",
+  );
 });
 
 test("identity links come from one source that About and the front page read", () => {

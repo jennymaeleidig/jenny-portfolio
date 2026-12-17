@@ -164,6 +164,9 @@ for file in "$content_dir"/*.md; do
   } > "$meta_dir/$slug.sh"
 
   if [[ $category != articles ]]; then
+    if grep -q '^[Tt]ags: ' <<< "$body"; then
+      fail "$name" "body cannot contain a line starting with 'Tags: ' at column 0 (define tags in frontmatter instead)"
+    fi
     printf '%s\n' "$body" > "$staging_dir/$year-01-01 $slug.md"
   fi
   count=$((count + 1))

@@ -180,8 +180,11 @@ begin () {
 
       # Grab the tags
       tags=$(get_tags "$f")
-      for i in $tags; do
-        echo "$f" >> "$TAGS_TEMP_DIR/$i"
+      read -r -a tag_tokens <<< "$tags"
+      for i in "${tag_tokens[@]}"; do
+        if [[ $i =~ ^[A-Za-z0-9_-]+$ ]]; then
+          echo "$f" >> "$TAGS_TEMP_DIR/$i"
+        fi
       done
 
       # If page is for rendering
@@ -219,16 +222,17 @@ fileList=(*.md)
 _DIST=$DIST begin "${fileList[@]}"
 
 # Now generate indexes for tags
-OIFS="$IFS"
 if compgen -G "$TAGS_TEMP_DIR/*" > /dev/null; then
-  for i in `ls $TAGS_TEMP_DIR/*`; do
-    tag_name=$(basename $i)
-    mkdir -p $DIST/tag/$tag_name
-    IFS=$'\r\n' GLOBIGNORE='*' command eval "fileList=(\$(cat $i))"
-    _DIST=$DIST/tag/$tag_name _TAGNAME=$tag_name begin "${fileList[@]}"
+  for i in "$TAGS_TEMP_DIR"/*; do
+    tag_name=$(basename "$i")
+    mkdir -p "$DIST/tag/$tag_name"
+    fileList=()
+    while IFS= read -r line || [[ -n $line ]]; do
+      fileList+=("$line")
+    done < "$i"
+    _DIST="$DIST/tag/$tag_name" _TAGNAME="$tag_name" begin "${fileList[@]}"
   done
 fi
-IFS="$OIFS"
 
 # Run the user defined hook
 [ "$(type -t post_hook)" = function ] && post_hook
