@@ -11,7 +11,3 @@ Five-role vocabulary mapped to Linear labels: `Needs Triage`, `Needs Info`, `Age
 ### Domain docs
 
 Single-context: `GLOSSARY.md` at the repo root plus `docs/adr/`. See `docs/agents/domain.md`.
-
-### Stitch design system
-
-`.stitch/DESIGN.md` is canonical and committed; the Stitch Canvas `DESIGN.md` is a published copy. Edit locally, push with `stitch save file DESIGN.md --file .stitch/DESIGN.md --etag <remote-etag>`, and after any Stitch agent turn re-fetch and reconcile remote `DESIGN.md` before overwriting either side. Canvas-only reference uploads under `reference/` are agent context, not repo sources.
