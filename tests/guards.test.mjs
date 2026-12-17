@@ -279,3 +279,197 @@ test("the build cleans its output directory before generating", () => {
   assert.equal(readdirSync(dist).includes("stale.html"), false);
   assert.equal(statSync(join(dist, "index.html")).isFile(), true);
 });
+
+test("the build fails, naming the file, when a project title contains control characters", () => {
+  const us = "\x1f";
+  const tab = "\t";
+  const markerUsBlurb = '<span data-xss-marker="1">injected</span>';
+  const markerUsYear = '<span data-xss-marker="2">post-year</span>';
+  const markerTabBlurb = '<span data-xss-marker="3">tab-injected</span>';
+
+  const cases = [
+    [
+      "demo-us",
+      `year: 2026
+status: shipped
+category: games
+featured: false`,
+      `# Demo${us}${markerUsBlurb}${us}software${us}${markerUsYear}${us}true\n\nNormal blurb.\n`,
+      [markerUsBlurb, markerUsYear],
+    ],
+    [
+      "demo-tab",
+      `year: 2026
+status: shipped
+category: games
+featured: true`,
+      `# TabDemo${tab}${markerTabBlurb}\n\nNormal blurb.\n`,
+      [markerTabBlurb],
+    ],
+    [
+      "demo-del",
+      `year: 2026
+status: shipped
+category: games`,
+      "# DelDemo\x7fTitle\n\nNormal blurb.\n",
+      [],
+    ],
+  ];
+
+  for (const [slug, frontmatter, body, markers] of cases) {
+    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
+    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    writeProject(content, slug, frontmatter, body);
+
+    const result = buildFixture(content, dist);
+
+    assert.notEqual(
+      result.status,
+      0,
+      `${slug} must fail staging on control characters in H1 title`,
+    );
+    assert.match(result.stderr, new RegExp(`${slug}\\.md`));
+    assert.match(result.stderr, /control characters/);
+
+    for (const marker of markers) {
+      for (const page of [
+        join(dist, "index.html"),
+        join(dist, "work", "projects", "index.html"),
+        join(dist, "work", "software", "index.html"),
+        join(dist, "projects", slug, "index.html"),
+      ]) {
+        if (existsSync(page)) {
+          assert.equal(
+            readFileSync(page, "utf8").includes(marker),
+            false,
+            `${page} must not contain unescaped marker`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("the build fails, naming the file, when staged record fields contain control characters", () => {
+  const us = "\x1f";
+  const cases = [
+    [
+      "blurb-us",
+      `year: 2026
+status: shipped
+category: software`,
+      `# Blurb US\n\nOpening${us}paragraph.\n`,
+    ],
+    [
+      "blurb-tab",
+      `year: 2026
+status: shipped
+category: software`,
+      "# Blurb Tab\n\nOpening\tparagraph.\n",
+    ],
+    [
+      "cover-us",
+      `year: 2026
+status: shipped
+category: software
+cover: /assets/sky-poster.svg${us}extra`,
+      "# Cover US\n\nOpening paragraph.\n",
+    ],
+    [
+      "pub-us",
+      `year: 2026
+status: shipped
+category: articles
+publication: https://example.com/article${us}extra`,
+      "# Pub US\n\nOpening paragraph.\n",
+    ],
+  ];
+
+  for (const [slug, frontmatter, body] of cases) {
+    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
+    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    writeProject(content, slug, frontmatter, body);
+
+    const result = buildFixture(content, dist);
+
+    assert.notEqual(
+      result.status,
+      0,
+      `${slug} must fail staging on control characters`,
+    );
+    assert.match(result.stderr, new RegExp(`${slug}\\.md`));
+    assert.match(result.stderr, /control characters/);
+  }
+});
+
+test("layouts/home.sh does not split card fields on tabs and layouts/post.sh escapes year", () => {
+  const metaDir = mkdtempSync(join(tmpdir(), "portfolio-layout-meta-"));
+  const distDir = mkdtempSync(join(tmpdir(), "portfolio-layout-dist-"));
+  const identityFile = join(root, "tests", "fixtures", "site", "identity.sh");
+  const tabMarker = '<span data-xss-marker="tab">injected</span>';
+  const yearMarker = '<span data-xss-marker="year">2026</span>';
+
+  writeFileSync(
+    join(metaDir, "demo.sh"),
+    `META_SLUG='demo'
+META_TITLE='Demo\t${tabMarker}'
+META_BLURB='<p>Safe blurb.</p>'
+META_BLURB_TEXT='Safe blurb.'
+META_YEAR='${yearMarker}'
+META_STATUS='shipped'
+META_CATEGORY='games'
+META_COVER=''
+META_ORDER=''
+META_PUBLICATION=''
+META_FEATURED='true'
+META_TAGS=()
+META_LINKS=()
+`,
+  );
+
+  const env = {
+    ...process.env,
+    SITE_ROOT: root,
+    SITE_HOST: "https://example.com",
+    META_DIR: metaDir,
+    DIST: distDir,
+    IDENTITY_FILE: identityFile,
+    SKY_LEVERS: "",
+  };
+
+  const homeResult = spawnSync(
+    join(root, "layouts", "home.sh"),
+    ["/", "true"],
+    { cwd: root, env, encoding: "utf8" },
+  );
+  assert.equal(homeResult.status, 0, `home.sh failed: ${homeResult.stderr}`);
+  assert.equal(
+    homeResult.stdout.includes(tabMarker),
+    false,
+    "home.sh must not emit unescaped HTML when a title contains a tab",
+  );
+  assert.match(
+    homeResult.stdout,
+    /&lt;span data-xss-marker=&quot;tab&quot;&gt;/,
+  );
+
+  const postResult = spawnSync(join(root, "layouts", "post.sh"), [], {
+    cwd: root,
+    env: {
+      ...env,
+      POST_URL: "/post/demo.html",
+      POST_CONTENTS: "<p>Body.</p>",
+    },
+    encoding: "utf8",
+  });
+  assert.equal(postResult.status, 0, `post.sh failed: ${postResult.stderr}`);
+  assert.equal(
+    postResult.stdout.includes(yearMarker),
+    false,
+    "post.sh must not emit unescaped HTML from META_YEAR",
+  );
+  assert.match(
+    postResult.stdout,
+    /&lt;span data-xss-marker=&quot;year&quot;&gt;2026&lt;\/span&gt;/,
+  );
+});
