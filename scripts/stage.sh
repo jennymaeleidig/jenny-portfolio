@@ -88,6 +88,9 @@ for file in "$content_dir"/*.md; do
         fail "$name" "unexpected mapping under '$key'"
         ;;
       invalid)
+        if has_control_chars "$key"; then
+          fail "$name" "frontmatter line cannot contain control characters"
+        fi
         fail "$name" "cannot parse frontmatter line: $key"
         ;;
     esac
