@@ -193,6 +193,63 @@ test("a label may differ from its word, and a comment or blank line is not an en
   );
 });
 
+test("vocabulary rejects words that are not lowercase slugs, while preserving punctuation in labels", () => {
+  const validDir = mkdtempSync(join(tmpdir(), "vocabulary-valid-"));
+  writeFileSync(
+    join(validDir, "categories"),
+    'games=Games & <span data-canary="1">Fun</span>\n',
+  );
+  assert.equal(
+    shell("vocabulary_words categories", { VOCABULARY_DIR: validDir }),
+    "games\n",
+  );
+  assert.equal(
+    shell("vocabulary_label categories games", { VOCABULARY_DIR: validDir }),
+    'Games & <span data-canary="1">Fun</span>\n',
+  );
+
+  const invalidCases = [
+    ['canary" data-canary "=Canary\n', 'canary" data-canary "'],
+    ["bad/word=Bad\n", "bad/word"],
+    ["Upper=Upper\n", "Upper"],
+    ["two words=Two Words\n", "two words"],
+    ["missing-equals\n", "missing-equals"],
+  ];
+
+  for (const [line, expectedWord] of invalidCases) {
+    const dir = mkdtempSync(join(tmpdir(), "vocabulary-invalid-"));
+    writeFileSync(join(dir, "categories"), `games=Games\n${line}`);
+
+    for (const cmd of [
+      "vocabulary_entries categories",
+      "vocabulary_words categories",
+      "vocabulary_has categories games",
+      "vocabulary_label categories games",
+    ]) {
+      const result = spawnSync(
+        "bash",
+        ["-c", `source "$1"\n${cmd}`, "t", lib],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...process.env, VOCABULARY_DIR: dir },
+        },
+      );
+      assert.notEqual(
+        result.status,
+        0,
+        `${cmd} must fail on invalid word ${expectedWord}`,
+      );
+      assert.match(result.stderr, /invalid vocabulary word/);
+      assert.equal(
+        result.stdout,
+        "",
+        `${cmd} must not emit partial output on invalid vocabulary`,
+      );
+    }
+  }
+});
+
 // A page on disk, so the frontmatter module is read the way a layout reads it.
 function page(text) {
   const dir = mkdtempSync(join(tmpdir(), "frontmatter-"));
@@ -1098,4 +1155,23 @@ test("a non-indexable page claims no address and asks not to be indexed", () => 
   assert.doesNotMatch(page, /rel="canonical"/);
   assert.doesNotMatch(page, /property="og:url"/);
   assert.match(page, /<meta name="robots" content="noindex">/);
+});
+
+test("a page head escapes HTML metacharacters in canonical and og:url addresses", () => {
+  const page = pageHead(
+    `page_open "Canary" work "Canary description" '/work/a" data-canary="1&<b>/' true`,
+  );
+  assert.match(
+    page,
+    /<link rel="canonical" href="https:\/\/example\.com\/work\/a&quot; data-canary=&quot;1&amp;&lt;b&gt;\/">/,
+  );
+  assert.match(
+    page,
+    /<meta property="og:url" content="https:\/\/example\.com\/work\/a&quot; data-canary=&quot;1&amp;&lt;b&gt;\/">/,
+  );
+  assert.equal(
+    page.includes('data-canary="1'),
+    false,
+    "canonical and og:url must not allow attribute injection",
+  );
 });

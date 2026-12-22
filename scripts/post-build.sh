@@ -73,7 +73,9 @@ fi
 # One route table drives both jobs: a layout route is rendered here, and a
 # project route is the page jenny already rendered, moved to the address the
 # record names. An article has no page, so it has no route to move.
+routes=$(route_records kind address output indexable layout argument source) || exit 1
 while IFS=$'\037' read -r kind address output indexable layout argument source; do
+  [[ -n $kind ]] || continue
   case $kind in
     layout) render_route "$address" "$output" "$layout" "$argument" "$indexable" ;;
     project)
@@ -85,7 +87,7 @@ while IFS=$'\037' read -r kind address output indexable layout argument source; 
       mv "$source" "$output"
       ;;
   esac
-done < <(route_records kind address output indexable layout argument source)
+done <<< "$routes"
 
 # Discard the route trees the route table did not claim.
 rm -rf "$DIST/post" "$DIST/page" "$DIST/tag"
