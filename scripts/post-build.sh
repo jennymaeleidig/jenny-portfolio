@@ -17,6 +17,75 @@ fi
 # shellcheck source=/dev/null
 source "$SITE_ROOT/scripts/routes.sh"
 
+# Resolve a directory path (which may not exist yet) to its canonical path
+# using Bash 3.2 compatible cd -P / pwd -P on the deepest existing ancestor.
+resolve_canonical_dir() {
+  local dir=$1
+  local -a tail=()
+  local ancestor=$dir part next resolved
+
+  while [[ ! -d $ancestor ]]; do
+    if [[ -L $ancestor ]]; then
+      return 1
+    fi
+    part=$(basename -- "$ancestor")
+    next=$(dirname -- "$ancestor")
+    if [[ $next == "$ancestor" ]]; then
+      return 1
+    fi
+    tail=("$part" "${tail[@]+"${tail[@]}"}")
+    ancestor=$next
+  done
+
+  resolved=$(cd -P -- "$ancestor" 2>/dev/null && pwd -P) || return 1
+
+  if ((${#tail[@]} > 0)); then
+    for part in "${tail[@]}"; do
+      case $part in
+        "" | ".") ;;
+        "..")
+          if [[ $resolved != "/" ]]; then
+            resolved=$(dirname -- "$resolved")
+          fi
+          ;;
+        *)
+          if [[ $resolved == "/" ]]; then
+            resolved="/$part"
+          else
+            resolved="$resolved/$part"
+          fi
+          ;;
+      esac
+    done
+  fi
+
+  printf '%s\n' "$resolved"
+}
+
+# Verify that an output path's canonical parent directory is equal to or under
+# the canonical DIST directory before creating directories or writing files.
+assert_output_within_dist() {
+  local output=$1 base parent resolved_dist resolved_parent
+  base=$(basename -- "$output")
+  if [[ -z $output || -z $base || $base == "." || $base == ".." || -L $output ]]; then
+    echo "error: refusing to write outside DIST: $output" >&2
+    return 1
+  fi
+  resolved_dist=$(cd -P -- "$DIST" 2>/dev/null && pwd -P) || {
+    echo "error: DIST directory does not exist: $DIST" >&2
+    return 1
+  }
+  parent=$(dirname -- "$output")
+  resolved_parent=$(resolve_canonical_dir "$parent") || {
+    echo "error: refusing to write outside DIST: $output" >&2
+    return 1
+  }
+  if [[ $resolved_parent != "$resolved_dist" && $resolved_parent != "$resolved_dist"/* ]]; then
+    echo "error: refusing to write outside DIST: $output" >&2
+    return 1
+  fi
+}
+
 # Render one layout route to the output path the route table chose. The route
 # is the page's own address, so the head can declare a canonical URL without
 # every layout having to spell it out again. The renderer passes the address
@@ -25,6 +94,7 @@ source "$SITE_ROOT/scripts/routes.sh"
 # shipping.
 render_route() {
   local address=$1 output=$2 layout=$3 argument=${4:-} indexable=$5
+  assert_output_within_dist "$output" || exit 1
   mkdir -p "$(dirname "$output")"
   "$SITE_ROOT/layouts/$layout.sh" "$address" "$indexable" "$argument" > "$output"
   if [[ ! -s $output ]]; then
@@ -73,19 +143,23 @@ fi
 # One route table drives both jobs: a layout route is rendered here, and a
 # project route is the page jenny already rendered, moved to the address the
 # record names. An article has no page, so it has no route to move.
-while IFS=$'\037' read -r kind address output indexable layout argument source; do
-  case $kind in
-    layout) render_route "$address" "$output" "$layout" "$argument" "$indexable" ;;
-    project)
-      if [[ ! -s $source ]]; then
-        echo "error: jenny did not emit a page for $address" >&2
-        exit 1
-      fi
-      mkdir -p "$(dirname "$output")"
-      mv "$source" "$output"
-      ;;
-  esac
-done < <(route_records kind address output indexable layout argument source)
+records=$(route_records kind address output indexable layout argument source)
+if [[ -n $records ]]; then
+  while IFS=$'\037' read -r kind address output indexable layout argument source; do
+    case $kind in
+      layout) render_route "$address" "$output" "$layout" "$argument" "$indexable" ;;
+      project)
+        if [[ ! -s $source ]]; then
+          echo "error: jenny did not emit a page for $address" >&2
+          exit 1
+        fi
+        assert_output_within_dist "$output" || exit 1
+        mkdir -p "$(dirname "$output")"
+        mv "$source" "$output"
+        ;;
+    esac
+  done <<< "$records"
+fi
 
 # Discard the route trees the route table did not claim.
 rm -rf "$DIST/post" "$DIST/page" "$DIST/tag"

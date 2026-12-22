@@ -3,17 +3,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build, buildFixture, root, writeProject } from "./support/site.mjs";
+import {
+  FIXTURE_ENV,
+  build,
+  buildFixture,
+  buildScript,
+  root,
+  writeProject,
+} from "./support/site.mjs";
 
 test("the build fails, naming the file, when a required field is missing", () => {
   for (const missing of ["year", "status", "category"]) {
@@ -471,5 +481,100 @@ META_LINKS=()
   assert.match(
     postResult.stdout,
     /&lt;span data-xss-marker=&quot;year&quot;&gt;2026&lt;\/span&gt;/,
+  );
+});
+
+test("the build rejects vocabulary path-traversal words and writes nothing outside DIST", () => {
+  for (const [domain, entry] of [
+    ["categories", "../../pt-canary=Canary"],
+    ["career-sections", "../../pt-canary=Canary"],
+    ["career-sections", "../../../pt-canary=Canary"],
+  ]) {
+    const outRoot = mkdtempSync(join(tmpdir(), `portfolio-vocab-${domain}-`));
+    const dist = join(outRoot, "dist");
+    const vocabCopy = join(outRoot, "vocabulary");
+    cpSync(join(root, "vocabulary"), vocabCopy, { recursive: true });
+    appendFileSync(join(vocabCopy, domain), `${entry}\n`);
+
+    const result = spawnSync(buildScript, [dist], {
+      cwd: root,
+      env: { ...process.env, ...FIXTURE_ENV, VOCABULARY_DIR: vocabCopy },
+      encoding: "utf8",
+    });
+
+    assert.notEqual(
+      result.status,
+      0,
+      `the build must fail when ${domain} contains ${entry}`,
+    );
+    assert.match(result.stderr, new RegExp(domain));
+    assert.match(result.stderr, /pt-canary/);
+    assert.equal(
+      existsSync(join(outRoot, "pt-canary")),
+      false,
+      "no directory or file may be created outside DIST",
+    );
+    assert.equal(
+      existsSync(join(dist, "pt-canary")),
+      false,
+      "no traversal target may be created inside DIST",
+    );
+  }
+});
+
+test("route_output rejects traversal, empty, backslash, and relative addresses", () => {
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-route-output-"));
+  const routesScript = join(root, "scripts", "routes.sh");
+
+  for (const badAddress of [
+    "",
+    "work/games/",
+    "/work/../pt-canary/",
+    "/work/./games/",
+    "/..",
+    "/.",
+    "//",
+    "/work//games/",
+    "/work/games//",
+    "/work/a\\b/",
+  ]) {
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        'set -euo pipefail; source "$1"; route_output "$2"',
+        "_",
+        routesScript,
+        badAddress,
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, DIST: dist },
+        encoding: "utf8",
+      },
+    );
+    assert.notEqual(
+      result.status,
+      0,
+      `route_output must reject ${JSON.stringify(badAddress)}`,
+    );
+    assert.equal(result.stdout, "");
+  }
+});
+
+test("the build succeeds when DIST is accessed through a symlink", () => {
+  const base = mkdtempSync(join(tmpdir(), "portfolio-symlink-dist-"));
+  const realParent = join(base, "real");
+  const linkParent = join(base, "link");
+  mkdirSync(realParent);
+  symlinkSync(realParent, linkParent);
+  const distViaLink = join(linkParent, "dist");
+
+  build(distViaLink);
+
+  assert.equal(existsSync(join(realParent, "dist", "index.html")), true);
+  assert.equal(
+    existsSync(join(realParent, "dist", "work", "games", "index.html")),
+    true,
   );
 });

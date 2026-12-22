@@ -59,11 +59,39 @@ route_row() {
 # Where an address's page lands under DIST.
 route_output() {
   local address=$1
+  if [[ -z $address || $address != /* || $address == *\\* || $address == *//* ]]; then
+    echo "error: invalid route address '$address'" >&2
+    return 1
+  fi
   if [[ $address == / ]]; then
     printf '%s/index.html' "${DIST%/}"
-  else
-    printf '%s%s/index.html' "${DIST%/}" "${address%/}"
+    return 0
   fi
+
+  local trimmed=${address#/}
+  trimmed=${trimmed%/}
+  if [[ -z $trimmed ]]; then
+    echo "error: invalid route address '$address'" >&2
+    return 1
+  fi
+
+  local rest=$trimmed segment
+  while true; do
+    if [[ $rest == */* ]]; then
+      segment=${rest%%/*}
+      rest=${rest#*/}
+    else
+      segment=$rest
+      rest=
+    fi
+    if [[ -z $segment || $segment == "." || $segment == ".." ]]; then
+      echo "error: invalid route address '$address'" >&2
+      return 1
+    fi
+    [[ -n $rest ]] || break
+  done
+
+  printf '%s%s/index.html' "${DIST%/}" "${address%/}"
 }
 
 # One project page's route. post.sh names its own address while jenny renders
@@ -77,7 +105,7 @@ project_route() {
     route_known_field "$field" || return 1
   done
   address="/projects/$slug/"
-  output=$(route_output "$address")
+  output=$(route_output "$address") || return 1
   source="${DIST%/}/post/$slug.html"
   route_row "$address" "$output" true project "" "" "$source" "${fields[@]}"
 }
@@ -86,39 +114,54 @@ project_route() {
 # table a navigation link reads, and it needs no project records.
 layout_route_records() {
   local -a fields=("$@")
-  local field category section
+  local field category section output categories sections
   for field in "${fields[@]}"; do
     route_known_field "$field" || return 1
   done
 
-  route_row / "$(route_output /)" true layout home "" "" "${fields[@]}"
+  output=$(route_output /) || return 1
+  route_row / "$output" true layout home "" "" "${fields[@]}"
 
   # The catalogue sits at /work/projects/, the same shape as /work/career/, and
   # the bare /work/ address forwards to it. The redirect's target is spelled
   # here rather than asked of route_address, which would re-enter this table.
-  route_row /work/projects/ "$(route_output /work/projects/)" true \
+  output=$(route_output /work/projects/) || return 1
+  route_row /work/projects/ "$output" true \
     layout work "" "" "${fields[@]}"
-  route_row /work/ "$(route_output /work/)" false \
+  output=$(route_output /work/) || return 1
+  route_row /work/ "$output" false \
     layout redirect /work/projects/ "" "${fields[@]}"
 
-  while IFS= read -r category; do
-    route_row "/work/$category/" "$(route_output "/work/$category/")" true \
-      layout work "$category" "" "${fields[@]}"
-  done < <(vocabulary_words categories)
+  categories=$(vocabulary_words categories) || return 1
+  if [[ -n $categories ]]; then
+    while IFS= read -r category; do
+      output=$(route_output "/work/$category/") || return 1
+      route_row "/work/$category/" "$output" true \
+        layout work "$category" "" "${fields[@]}"
+    done <<< "$categories"
+  fi
 
-  route_row /work/career/ "$(route_output /work/career/)" true layout career "" "" "${fields[@]}"
+  output=$(route_output /work/career/) || return 1
+  route_row /work/career/ "$output" true layout career "" "" "${fields[@]}"
 
-  while IFS= read -r section; do
-    route_row "/work/career/$section/" "$(route_output "/work/career/$section/")" true \
-      layout career "$section" "" "${fields[@]}"
-  done < <(vocabulary_words career-sections)
+  sections=$(vocabulary_words career-sections) || return 1
+  if [[ -n $sections ]]; then
+    while IFS= read -r section; do
+      output=$(route_output "/work/career/$section/") || return 1
+      route_row "/work/career/$section/" "$output" true \
+        layout career "$section" "" "${fields[@]}"
+    done <<< "$sections"
+  fi
 
-  route_row /about/ "$(route_output /about/)" true layout about "" "" "${fields[@]}"
-  route_row /now/ "$(route_output /now/)" true layout now "" "" "${fields[@]}"
+  output=$(route_output /about/) || return 1
+  route_row /about/ "$output" true layout about "" "" "${fields[@]}"
+  output=$(route_output /now/) || return 1
+  route_row /now/ "$output" true layout now "" "" "${fields[@]}"
 
   # The 404 is a page with no address to claim: it answers unknown paths and
   # asks not to be indexed.
-  route_row /404/ "$(route_output /404/)" false layout 404 "" "" "${fields[@]}"
+  output=$(route_output /404/) || return 1
+  route_row /404/ "$output" false layout 404 "" "" "${fields[@]}"
 }
 
 # Emit the route table once: every layout route, then every publishable
@@ -126,14 +169,17 @@ layout_route_records() {
 # render kind and source, the sitemap for the address and indexability.
 route_records() {
   local -a fields=("$@")
-  local slug publishable
+  local slug publishable projects
 
   layout_route_records "${fields[@]}" || return 1
 
-  while IFS=$'\037' read -r slug publishable; do
-    [[ $publishable == true ]] || continue
-    project_route "$slug" "${fields[@]}"
-  done < <(project_records slug publishable)
+  projects=$(project_records slug publishable) || return 1
+  if [[ -n $projects ]]; then
+    while IFS=$'\037' read -r slug publishable; do
+      [[ $publishable == true ]] || continue
+      project_route "$slug" "${fields[@]}" || return 1
+    done <<< "$projects"
+  fi
 }
 
 # The address of a layout route. The navigation bars and filters name the
@@ -141,13 +187,16 @@ route_records() {
 # the vocabulary, and never spell an address.
 route_address() {
   local layout=$1 argument=${2:-}
-  local address record_layout record_argument
-  while IFS=$'\037' read -r address record_layout record_argument; do
-    if [[ $record_layout == "$layout" && $record_argument == "$argument" ]]; then
-      printf '%s' "$address"
-      return 0
-    fi
-  done < <(layout_route_records address layout argument)
+  local address record_layout record_argument records
+  records=$(layout_route_records address layout argument) || return 1
+  if [[ -n $records ]]; then
+    while IFS=$'\037' read -r address record_layout record_argument; do
+      if [[ $record_layout == "$layout" && $record_argument == "$argument" ]]; then
+        printf '%s' "$address"
+        return 0
+      fi
+    done <<< "$records"
+  fi
   local suffix=''
   [[ -n $argument ]] && suffix=" with argument '$argument'"
   echo "error: no route for layout '$layout'$suffix" >&2

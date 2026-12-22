@@ -18,14 +18,31 @@ vocabulary_entries() {
   sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$vocabulary_dir/$1"
 }
 
-# The words of a domain, in canonical order.
+# The words of a domain, in canonical order. Every word must be a safe slug
+# so routes and filenames derived from vocabulary entries cannot traverse
+# directories or inject control characters.
 vocabulary_words() {
-  vocabulary_entries "$1" | cut -d= -f1
+  local domain=$1 entries line word out=""
+  entries=$(vocabulary_entries "$domain") || return 1
+  if [[ -z $entries ]]; then
+    return 0
+  fi
+  while IFS= read -r line; do
+    word=${line%%=*}
+    if [[ ! $word =~ ^[a-z0-9-]+$ ]]; then
+      echo "error: vocabulary '$domain' contains invalid word '$word' (must match ^[a-z0-9-]+$)" >&2
+      return 1
+    fi
+    out+="$word"$'\n'
+  done <<< "$entries"
+  printf '%s' "$out"
 }
 
 # Whether a word belongs to a domain.
 vocabulary_has() {
-  vocabulary_words "$1" | grep -qxF -- "$2"
+  local words
+  words=$(vocabulary_words "$1") || return 1
+  [[ -n $words ]] && printf '%s\n' "$words" | grep -qxF -- "$2"
 }
 
 # The label for a word in a domain; empty when the word is not there.
