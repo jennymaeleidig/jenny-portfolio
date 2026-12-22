@@ -15,9 +15,11 @@ about=${ABOUT_FILE:-"$SITE_ROOT/content/about.md"}
 photo=$(frontmatter_value "$about" photo)
 body=$(markdown_body "$about")
 
-if [[ -n $photo && ! -f "$SITE_ROOT$photo" ]]; then
-  echo "error: the About photo does not exist: $photo" >&2
-  exit 1
+if [[ -n $photo ]]; then
+  if ! validate_site_asset_path "$SITE_ROOT" "$photo"; then
+    echo "error: the About photo must be an existing file inside /assets/: $photo" >&2
+    exit 1
+  fi
 fi
 
 render_links() {
