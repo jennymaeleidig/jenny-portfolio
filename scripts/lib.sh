@@ -14,23 +14,52 @@ vocabulary_dir=${VOCABULARY_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." 
 # names the file, and the word is what a page or a frontmatter field carries.
 
 # The entries of a domain, comments and blank lines dropped.
+# Every entry must be word=Label with word matching ^[a-z0-9-]+$.
 vocabulary_entries() {
-  sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$vocabulary_dir/$1"
+  local file="$vocabulary_dir/$1"
+  VOCAB_FILE=$file LC_ALL=C awk '
+    {
+      sub(/#.*/, "")
+      sub(/[[:space:]]*$/, "")
+      if ($0 == "") next
+      eq = index($0, "=")
+      word = (eq > 0 ? substr($0, 1, eq - 1) : $0)
+      if (eq == 0 || word !~ /^[a-z0-9-]+$/) {
+        printf "error: %s: invalid vocabulary word '\''%s'\'' (must match ^[a-z0-9-]+$)\n", ENVIRON["VOCAB_FILE"], word > "/dev/stderr"
+        failed = 1
+        exit 1
+      }
+      lines[++n] = $0
+    }
+    END {
+      if (failed) exit 1
+      for (i = 1; i <= n; i++) print lines[i]
+    }
+  ' "$file"
 }
 
 # The words of a domain, in canonical order.
 vocabulary_words() {
-  vocabulary_entries "$1" | cut -d= -f1
+  local entries
+  entries=$(vocabulary_entries "$1") || return 1
+  [[ -n $entries ]] || return 0
+  printf '%s\n' "$entries" | cut -d= -f1
 }
 
 # Whether a word belongs to a domain.
 vocabulary_has() {
-  vocabulary_words "$1" | grep -qxF -- "$2"
+  local words
+  words=$(vocabulary_words "$1") || return 1
+  [[ -n $words ]] || return 1
+  printf '%s\n' "$words" | grep -qxF -- "$2"
 }
 
 # The label for a word in a domain; empty when the word is not there.
 vocabulary_label() {
-  vocabulary_entries "$1" | awk -F= -v word="$2" '$1 == word { sub(/^[^=]*=/, ""); print; exit }'
+  local entries
+  entries=$(vocabulary_entries "$1") || return 1
+  [[ -n $entries ]] || return 0
+  printf '%s\n' "$entries" | awk -F= -v word="$2" '$1 == word { sub(/^[^=]*=/, ""); print; exit }'
 }
 
 # Quote one value for a sourceable sidecar. printf's %q leaves a leading

@@ -58,14 +58,16 @@ EOF
 
 all_href=$(route_address work) || exit 1
 printf '            <li><a href="%s"%s>All</a></li>\n' \
-  "$all_href" "$(current_page_attr "" "$category")"
+  "$(html_escape "$all_href")" "$(current_page_attr "" "$category")"
+categories=$(vocabulary_words categories) || exit 1
 while IFS= read -r name; do
+  [[ -n $name ]] || continue
   category_href=$(route_address work "$name") || exit 1
   printf '            <li><a href="%s"%s>%s</a></li>\n' \
-    "$category_href" \
+    "$(html_escape "$category_href")" \
     "$(current_page_attr "$name" "$category")" \
-    "$(vocabulary_label categories "$name")"
-done < <(vocabulary_words categories)
+    "$(html_escape "$(vocabulary_label categories "$name")")"
+done <<< "$categories"
 
 cat <<EOF
           </ul>

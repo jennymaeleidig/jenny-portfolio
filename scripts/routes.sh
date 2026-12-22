@@ -101,17 +101,22 @@ layout_route_records() {
   route_row /work/ "$(route_output /work/)" false \
     layout redirect /work/projects/ "" "${fields[@]}"
 
+  local categories sections
+  categories=$(vocabulary_words categories) || return 1
   while IFS= read -r category; do
+    [[ -n $category ]] || continue
     route_row "/work/$category/" "$(route_output "/work/$category/")" true \
       layout work "$category" "" "${fields[@]}"
-  done < <(vocabulary_words categories)
+  done <<< "$categories"
 
   route_row /work/career/ "$(route_output /work/career/)" true layout career "" "" "${fields[@]}"
 
+  sections=$(vocabulary_words career-sections) || return 1
   while IFS= read -r section; do
+    [[ -n $section ]] || continue
     route_row "/work/career/$section/" "$(route_output "/work/career/$section/")" true \
       layout career "$section" "" "${fields[@]}"
-  done < <(vocabulary_words career-sections)
+  done <<< "$sections"
 
   route_row /about/ "$(route_output /about/)" true layout about "" "" "${fields[@]}"
   route_row /now/ "$(route_output /now/)" true layout now "" "" "${fields[@]}"
