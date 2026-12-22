@@ -113,8 +113,10 @@ shell_head() {
 EOF
 
   if [[ -n $canonical ]]; then
-    printf '    <link rel="canonical" href="%s">\n' "$canonical"
-    printf '    <meta property="og:url" content="%s">\n' "$canonical"
+    local canonical_html
+    canonical_html=$(html_escape "$canonical")
+    printf '    <link rel="canonical" href="%s">\n' "$canonical_html"
+    printf '    <meta property="og:url" content="%s">\n' "$canonical_html"
   else
     printf '    <meta name="robots" content="noindex">\n'
   fi

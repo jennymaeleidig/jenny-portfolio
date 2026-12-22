@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +14,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build, buildFixture, root, writeProject } from "./support/site.mjs";
+import {
+  FIXTURE_ENV,
+  build,
+  buildFixture,
+  buildScript,
+  root,
+  writeProject,
+} from "./support/site.mjs";
 
 test("the build fails, naming the file, when a required field is missing", () => {
   for (const missing of ["year", "status", "category"]) {
@@ -472,4 +480,109 @@ META_LINKS=()
     postResult.stdout,
     /&lt;span data-xss-marker=&quot;year&quot;&gt;2026&lt;\/span&gt;/,
   );
+});
+
+test("vocabulary labels with HTML metacharacters are escaped across work and career pages", () => {
+  const vocab = mkdtempSync(join(tmpdir(), "portfolio-vocab-escape-"));
+  cpSync(join(root, "vocabulary"), vocab, { recursive: true });
+
+  writeFileSync(
+    join(vocab, "categories"),
+    readFileSync(join(vocab, "categories"), "utf8").replace(
+      /^games=.*$/m,
+      'games=Games<span data-canary="1"></span>',
+    ),
+  );
+  writeFileSync(
+    join(vocab, "career-sections"),
+    readFileSync(join(vocab, "career-sections"), "utf8")
+      .replace(/^experience=.*$/m, 'experience=Experience" data-canary="1')
+      .replace(
+        /^volunteering=.*$/m,
+        'volunteering=Volunteering<span data-canary="1"></span>',
+      ),
+  );
+
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-vocab-escape-dist-"));
+  build(dist, { VOCABULARY_DIR: vocab });
+
+  const workIndex = readFileSync(
+    join(dist, "work", "projects", "index.html"),
+    "utf8",
+  );
+  assert.match(
+    workIndex,
+    /Games&lt;span data-canary=&quot;1&quot;&gt;&lt;\/span&gt;/,
+  );
+  assert.equal(
+    workIndex.includes('<span data-canary="1">'),
+    false,
+    "work/projects/index.html must not contain unescaped HTML from category labels",
+  );
+
+  const careerIndex = readFileSync(
+    join(dist, "work", "career", "index.html"),
+    "utf8",
+  );
+  assert.match(careerIndex, /Experience&quot; data-canary=&quot;1/);
+  assert.match(
+    careerIndex,
+    /Volunteering&lt;span data-canary=&quot;1&quot;&gt;&lt;\/span&gt;/,
+  );
+  assert.equal(
+    careerIndex.includes('<span data-canary="1">'),
+    false,
+    "work/career/index.html must not contain unescaped HTML from career section labels",
+  );
+  assert.equal(
+    careerIndex.includes('data-canary="1"'),
+    false,
+    "work/career/index.html must not contain unescaped attributes from career section labels",
+  );
+
+  const careerExperience = readFileSync(
+    join(dist, "work", "career", "experience", "index.html"),
+    "utf8",
+  );
+  assert.match(
+    careerExperience,
+    /aria-label="Experience&quot; data-canary=&quot;1"/,
+  );
+  assert.equal(
+    careerExperience.includes('aria-label="Experience" data-canary="1"'),
+    false,
+    "work/career/experience/index.html must escape aria-label",
+  );
+});
+
+test("the build fails when a vocabulary word contains non-slug characters", () => {
+  const cases = [
+    ["categories", 'canary" data-canary "=Canary\n'],
+    ["career-sections", "bad/section=Bad Section\n"],
+  ];
+
+  for (const [domain, badLine] of cases) {
+    const vocab = mkdtempSync(join(tmpdir(), `portfolio-vocab-bad-${domain}-`));
+    cpSync(join(root, "vocabulary"), vocab, { recursive: true });
+    writeFileSync(
+      join(vocab, domain),
+      `${readFileSync(join(vocab, domain), "utf8")}${badLine}`,
+    );
+
+    const dist = mkdtempSync(
+      join(tmpdir(), `portfolio-vocab-bad-${domain}-dist-`),
+    );
+    const result = spawnSync(buildScript, [dist], {
+      cwd: root,
+      env: { ...process.env, ...FIXTURE_ENV, VOCABULARY_DIR: vocab },
+      encoding: "utf8",
+    });
+
+    assert.notEqual(
+      result.status,
+      0,
+      `build must fail on invalid vocabulary word in ${domain}`,
+    );
+    assert.match(result.stderr, /invalid vocabulary word/);
+  }
 });
