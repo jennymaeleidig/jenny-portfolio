@@ -18,12 +18,6 @@ fail() {
   exit 1
 }
 
-# Match the ASCII control-character rule enforced by frontmatter.sh:L84
-# ([\001-\037\177], which includes \t, \n, \r, and the \037 record separator).
-has_control_chars() {
-  VAL=$1 LC_ALL=C awk 'BEGIN { exit (ENVIRON["VAL"] ~ /[\001-\037\177]/ ? 0 : 1) }'
-}
-
 count=0
 shopt -s nullglob
 
@@ -116,9 +110,8 @@ for file in "$content_dir"/*.md; do
     if has_control_chars "$cover"; then
       fail "$name" "'cover' cannot contain control characters"
     fi
-    [[ $cover == /* ]] || fail "$name" "'cover' must be an absolute path from /"
-    if [[ -n $site_root && ! -f "$site_root$cover" ]]; then
-      fail "$name" "'cover' does not exist: $cover"
+    if ! validate_site_asset_path "$site_root" "$cover"; then
+      fail "$name" "'cover' must be an existing file inside /assets/: $cover"
     fi
   fi
 

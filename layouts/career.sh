@@ -33,27 +33,6 @@ if [[ -n $section ]] && ! vocabulary_has career-sections "$section"; then
   exit 1
 fi
 
-# Resolve a path canonically (following symlinks) without requiring GNU realpath.
-resolve_path() {
-  local target=$1 dir base link hops=0
-  while [[ -L $target ]]; do
-    ((++hops <= 40)) || return 1
-    link=$(readlink "$target") || return 1
-    if [[ $link == /* ]]; then
-      target=$link
-    else
-      target="$(dirname -- "$target")/$link"
-    fi
-  done
-  dir=$(cd -P -- "$(dirname -- "$target")" 2>/dev/null && pwd -P) || return 1
-  base=$(basename -- "$target")
-  if [[ $dir == "/" ]]; then
-    printf '/%s\n' "$base"
-  else
-    printf '%s/%s\n' "$dir" "$base"
-  fi
-}
-
 # Verify that a career disclosure body file resolves to a regular .md file
 # inside $career_dir before reading it.
 validate_career_body_file() {

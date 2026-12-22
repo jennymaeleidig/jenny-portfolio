@@ -3,17 +3,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build, buildFixture, root, writeProject } from "./support/site.mjs";
+import {
+  FIXTURE_ENV,
+  build,
+  buildFixture,
+  buildScript,
+  root,
+  writeProject,
+} from "./support/site.mjs";
 
 test("the build fails, naming the file, when a required field is missing", () => {
   for (const missing of ["year", "status", "category"]) {
@@ -471,5 +481,249 @@ META_LINKS=()
   assert.match(
     postResult.stdout,
     /&lt;span data-xss-marker=&quot;year&quot;&gt;2026&lt;\/span&gt;/,
+  );
+});
+
+test("the build rejects cover paths that traverse outside /assets/ or point outside it", () => {
+  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-cover-canary-"));
+  const canaryPath = join(canaryDir, "canary.txt");
+  writeFileSync(canaryPath, "benign canary\n");
+
+  const traversalFromRoot = `/../../../../../../../..${canaryPath}`;
+  const traversalFromAssets = `/assets/../../../../../../../..${canaryPath}`;
+
+  const badCases = [
+    ["cover-traversal-root", traversalFromRoot],
+    ["cover-traversal-assets", traversalFromAssets],
+    ["cover-outside-assets", "/scripts/build.sh"],
+    ["cover-assets-dir", "/assets/"],
+    ["cover-ctrl", "/assets/sky-poster.svg\x1fextra"],
+  ];
+
+  for (const [slug, cover] of badCases) {
+    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
+    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    writeProject(
+      content,
+      slug,
+      `year: 2026
+status: shipped
+category: software
+cover: ${cover}`,
+    );
+
+    const result = buildFixture(content, dist);
+    assert.notEqual(result.status, 0, `${slug} must fail build`);
+    assert.match(result.stderr, new RegExp(`${slug}\\.md`));
+  }
+
+  // stage.sh also rejects non-/assets/ and .. traversal even when site_root is omitted.
+  for (const [slug, cover] of [
+    ["stage-no-root-outside", "/scripts/build.sh"],
+    ["stage-no-root-traversal", "/assets/../scripts/build.sh"],
+  ]) {
+    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
+    const staging = mkdtempSync(join(tmpdir(), `portfolio-${slug}-staging-`));
+    const meta = mkdtempSync(join(tmpdir(), `portfolio-${slug}-meta-`));
+    writeProject(
+      content,
+      slug,
+      `year: 2026
+status: shipped
+category: software
+cover: ${cover}`,
+    );
+    const result = spawnSync(
+      join(root, "scripts", "stage.sh"),
+      [content, staging, meta],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.notEqual(
+      result.status,
+      0,
+      `${slug} must fail staging without site_root`,
+    );
+    assert.match(result.stderr, new RegExp(`${slug}\\.md`));
+  }
+});
+
+test("the build rejects About photo paths outside /assets/, with traversal, or with control characters, and accepts valid or omitted photos", () => {
+  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-photo-canary-"));
+  const canaryPath = join(canaryDir, "canary.txt");
+  writeFileSync(canaryPath, "benign canary\n");
+  const minimalContent = mkdtempSync(join(tmpdir(), "portfolio-photo-proj-"));
+  writeProject(
+    minimalContent,
+    "sample",
+    `year: 2026
+status: shipped
+category: software`,
+  );
+
+  const badPhotos = [
+    ["traversal-root", `/../../../../../../../..${canaryPath}`],
+    ["traversal-assets", `/assets/../../../../../../../..${canaryPath}`],
+    ["outside-assets", "/scripts/build.sh"],
+    ["assets-dir", "/assets/"],
+    ["relative", "assets/sky-poster.svg"],
+    ["ctrl", "/assets/sky-poster.svg\x1fextra"],
+  ];
+
+  for (const [label, photo] of badPhotos) {
+    const dir = mkdtempSync(join(tmpdir(), `portfolio-photo-${label}-`));
+    const aboutFile = join(dir, "about.md");
+    const dist = mkdtempSync(join(tmpdir(), `portfolio-photo-${label}-dist-`));
+    writeFileSync(
+      aboutFile,
+      `---
+photo: ${photo}
+---
+
+About prose.
+`,
+    );
+
+    const result = spawnSync(buildScript, [dist], {
+      cwd: root,
+      env: {
+        ...process.env,
+        ...FIXTURE_ENV,
+        CONTENT_DIR: minimalContent,
+        ABOUT_FILE: aboutFile,
+      },
+      encoding: "utf8",
+    });
+    assert.notEqual(result.status, 0, `photo (${label}) must fail build`);
+  }
+
+  // Omitted photo still builds.
+  const omittedDir = mkdtempSync(join(tmpdir(), "portfolio-photo-omitted-"));
+  const omittedAbout = join(omittedDir, "about.md");
+  const omittedDist = mkdtempSync(
+    join(tmpdir(), "portfolio-photo-omitted-dist-"),
+  );
+  writeFileSync(omittedAbout, "About prose without a photo.\n");
+  const omittedResult = spawnSync(buildScript, [omittedDist], {
+    cwd: root,
+    env: {
+      ...process.env,
+      ...FIXTURE_ENV,
+      CONTENT_DIR: minimalContent,
+      ABOUT_FILE: omittedAbout,
+    },
+    encoding: "utf8",
+  });
+  assert.equal(
+    omittedResult.status,
+    0,
+    `omitted photo must build: ${omittedResult.stderr}`,
+  );
+});
+
+test("the build rejects cover and photo symlinks under assets/ pointing outside SITE_ROOT/assets", () => {
+  const siteRoot = mkdtempSync(join(tmpdir(), "portfolio-symlink-site-"));
+  for (const dir of ["scripts", "layouts", "vocabulary", "vendor"]) {
+    cpSync(join(root, dir), join(siteRoot, dir), { recursive: true });
+  }
+  mkdirSync(join(siteRoot, "assets"), { recursive: true });
+  copyFileSync(
+    join(root, "assets", "sky-poster.svg"),
+    join(siteRoot, "assets", "sky-poster.svg"),
+  );
+
+  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-symlink-canary-"));
+  const canaryPath = join(canaryDir, "canary.txt");
+  writeFileSync(canaryPath, "outside asset\n");
+  symlinkSync(canaryPath, join(siteRoot, "assets", "escape-link.txt"));
+  symlinkSync(
+    join(siteRoot, "assets", "sky-poster.svg"),
+    join(siteRoot, "assets", "valid-link.svg"),
+  );
+
+  const isolatedBuild = join(siteRoot, "scripts", "build.sh");
+
+  // 1. Cover symlink escaping assets/ must fail.
+  const coverContent = mkdtempSync(join(tmpdir(), "portfolio-sym-cover-"));
+  const coverDist = mkdtempSync(join(tmpdir(), "portfolio-sym-cover-dist-"));
+  writeProject(
+    coverContent,
+    "sym-cover",
+    `year: 2026
+status: shipped
+category: software
+cover: /assets/escape-link.txt`,
+  );
+  const coverResult = spawnSync(isolatedBuild, [coverDist], {
+    cwd: siteRoot,
+    env: { ...process.env, ...FIXTURE_ENV, CONTENT_DIR: coverContent },
+    encoding: "utf8",
+  });
+  assert.notEqual(
+    coverResult.status,
+    0,
+    "cover symlink escaping assets/ must fail build",
+  );
+  assert.match(coverResult.stderr, /sym-cover\.md/);
+
+  // 2. Photo symlink escaping assets/ must fail.
+  const photoDir = mkdtempSync(join(tmpdir(), "portfolio-sym-photo-"));
+  const photoAbout = join(photoDir, "about.md");
+  const photoDist = mkdtempSync(join(tmpdir(), "portfolio-sym-photo-dist-"));
+  writeFileSync(
+    photoAbout,
+    `---
+photo: /assets/escape-link.txt
+---
+
+About prose.
+`,
+  );
+  const photoResult = spawnSync(isolatedBuild, [photoDist], {
+    cwd: siteRoot,
+    env: { ...process.env, ...FIXTURE_ENV, ABOUT_FILE: photoAbout },
+    encoding: "utf8",
+  });
+  assert.notEqual(
+    photoResult.status,
+    0,
+    "photo symlink escaping assets/ must fail build",
+  );
+  assert.match(photoResult.stderr, /About photo/);
+
+  // 3. Valid /assets/ file (and symlink staying inside assets/) must still build.
+  const okContent = mkdtempSync(join(tmpdir(), "portfolio-sym-ok-"));
+  const okAbout = join(photoDir, "about-ok.md");
+  const okDist = mkdtempSync(join(tmpdir(), "portfolio-sym-ok-dist-"));
+  writeProject(
+    okContent,
+    "valid-cover",
+    `year: 2026
+status: shipped
+category: software
+cover: /assets/valid-link.svg`,
+  );
+  writeFileSync(
+    okAbout,
+    `---
+photo: /assets/sky-poster.svg
+---
+
+About prose.
+`,
+  );
+  const okResult = spawnSync(isolatedBuild, [okDist], {
+    cwd: siteRoot,
+    env: {
+      ...process.env,
+      ...FIXTURE_ENV,
+      CONTENT_DIR: okContent,
+      ABOUT_FILE: okAbout,
+    },
+    encoding: "utf8",
+  });
+  assert.equal(
+    okResult.status,
+    0,
+    `valid /assets/ cover and photo must build: ${okResult.stderr}`,
   );
 });

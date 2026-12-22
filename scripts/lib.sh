@@ -71,6 +71,57 @@ is_http_url() {
   [[ $1 =~ ^https?://[^[:space:]]+$ ]]
 }
 
+# Match the ASCII control-character rule enforced by frontmatter.sh
+# ([\001-\037\177], which includes \t, \n, \r, and the \037 record separator).
+has_control_chars() {
+  VAL=$1 LC_ALL=C awk 'BEGIN { exit (ENVIRON["VAL"] ~ /[\001-\037\177]/ ? 0 : 1) }'
+}
+
+# Resolve a path canonically (following symlinks) without requiring GNU realpath.
+resolve_path() {
+  local target=$1 dir base link hops=0
+  while [[ -L $target ]]; do
+    ((++hops <= 40)) || return 1
+    link=$(readlink "$target") || return 1
+    if [[ $link == /* ]]; then
+      target=$link
+    else
+      target="$(dirname -- "$target")/$link"
+    fi
+  done
+  dir=$(cd -P -- "$(dirname -- "$target")" 2>/dev/null && pwd -P) || return 1
+  base=$(basename -- "$target")
+  if [[ $dir == "/" ]]; then
+    printf '/%s\n' "$base"
+  else
+    printf '%s/%s\n' "$dir" "$base"
+  fi
+}
+
+# Verify that a site-relative asset path stays under /assets/ with no control
+# characters or '..' segments, and (when site_root is given) resolves
+# canonically to a regular file inside $site_root/assets/.
+validate_site_asset_path() {
+  local site_root=$1 asset_path=$2 resolved_assets resolved_target
+  if [[ -z $asset_path ]] || has_control_chars "$asset_path"; then
+    return 1
+  fi
+  if [[ $asset_path != /assets/* || $asset_path == */ ]]; then
+    return 1
+  fi
+  if [[ $asset_path == */.. || $asset_path == */../* ]]; then
+    return 1
+  fi
+  if [[ -z $site_root ]]; then
+    return 0
+  fi
+  resolved_assets=$(cd -P -- "$site_root/assets" 2>/dev/null && pwd -P) || return 1
+  resolved_target=$(resolve_path "$site_root$asset_path") || return 1
+  if [[ ! -f $resolved_target || $resolved_target != "$resolved_assets/"* ]]; then
+    return 1
+  fi
+}
+
 # The parser and the GFM extensions the site pins, in one place. jenny reads
 # the command as a string, so the build exports it from this array; the
 # layouts and the staging step call render_markdown and never spell it.
