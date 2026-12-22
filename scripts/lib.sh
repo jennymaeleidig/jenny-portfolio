@@ -38,7 +38,9 @@ vocabulary_entries() {
   ' "$file"
 }
 
-# The words of a domain, in canonical order.
+# The words of a domain, in canonical order. Every word must be a safe slug
+# so routes and filenames derived from vocabulary entries cannot traverse
+# directories or inject control characters.
 vocabulary_words() {
   local entries
   entries=$(vocabulary_entries "$1") || return 1
