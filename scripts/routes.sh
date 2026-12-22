@@ -135,6 +135,7 @@ layout_route_records() {
   categories=$(vocabulary_words categories) || return 1
   if [[ -n $categories ]]; then
     while IFS= read -r category; do
+      [[ -n $category ]] || continue
       output=$(route_output "/work/$category/") || return 1
       route_row "/work/$category/" "$output" true \
         layout work "$category" "" "${fields[@]}"
@@ -147,6 +148,7 @@ layout_route_records() {
   sections=$(vocabulary_words career-sections) || return 1
   if [[ -n $sections ]]; then
     while IFS= read -r section; do
+      [[ -n $section ]] || continue
       output=$(route_output "/work/career/$section/") || return 1
       route_row "/work/career/$section/" "$output" true \
         layout career "$section" "" "${fields[@]}"

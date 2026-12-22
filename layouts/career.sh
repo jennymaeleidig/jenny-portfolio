@@ -151,16 +151,18 @@ render_records() {
 # the page's own title, so it repeats neither the heading nor its rule and opens
 # straight on the first disclosure.
 render_section() {
-  local name=$1 label
-  label=$(vocabulary_label career-sections "$name")
+  local name=$1 label label_html name_html
+  label=$(vocabulary_label career-sections "$name") || return 1
+  label_html=$(html_escape "$label")
+  name_html=$(html_escape "$name")
   if [[ $section == "$name" ]]; then
     cat <<EOF
-        <section class="career-section" aria-label="$label">
+        <section class="career-section" aria-label="$label_html">
 EOF
   else
     cat <<EOF
-        <section class="career-section" aria-labelledby="career-$name">
-          <h2 id="career-$name">$label</h2>
+        <section class="career-section" aria-labelledby="career-$name_html">
+          <h2 id="career-$name_html">$label_html</h2>
 EOF
   fi
   render_records "$name"
@@ -190,14 +192,16 @@ EOF
 
 all_href=$(route_address career) || exit 1
 printf '            <li><a href="%s"%s>All</a></li>\n' \
-  "$all_href" "$(current_page_attr "" "$section")"
+  "$(html_escape "$all_href")" "$(current_page_attr "" "$section")"
+sections=$(vocabulary_words career-sections) || exit 1
 while IFS= read -r name; do
+  [[ -n $name ]] || continue
   section_href=$(route_address career "$name") || exit 1
   printf '            <li><a href="%s"%s>%s</a></li>\n' \
-    "$section_href" \
+    "$(html_escape "$section_href")" \
     "$(current_page_attr "$name" "$section")" \
-    "$(vocabulary_label career-sections "$name")"
-done < <(vocabulary_words career-sections)
+    "$(html_escape "$(vocabulary_label career-sections "$name")")"
+done <<< "$sections"
 
 cat <<EOF
           </ul>
@@ -205,10 +209,11 @@ cat <<EOF
 EOF
 
 while IFS= read -r name; do
+  [[ -n $name ]] || continue
   if [[ -n $section && $section != "$name" ]]; then
     continue
   fi
   render_section "$name"
-done < <(vocabulary_words career-sections)
+done <<< "$sections"
 
 page_close

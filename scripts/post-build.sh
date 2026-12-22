@@ -143,23 +143,22 @@ fi
 # One route table drives both jobs: a layout route is rendered here, and a
 # project route is the page jenny already rendered, moved to the address the
 # record names. An article has no page, so it has no route to move.
-records=$(route_records kind address output indexable layout argument source)
-if [[ -n $records ]]; then
-  while IFS=$'\037' read -r kind address output indexable layout argument source; do
-    case $kind in
-      layout) render_route "$address" "$output" "$layout" "$argument" "$indexable" ;;
-      project)
-        if [[ ! -s $source ]]; then
-          echo "error: jenny did not emit a page for $address" >&2
-          exit 1
-        fi
-        assert_output_within_dist "$output" || exit 1
-        mkdir -p "$(dirname "$output")"
-        mv "$source" "$output"
-        ;;
-    esac
-  done <<< "$records"
-fi
+routes=$(route_records kind address output indexable layout argument source) || exit 1
+while IFS=$'\037' read -r kind address output indexable layout argument source; do
+  [[ -n $kind ]] || continue
+  case $kind in
+    layout) render_route "$address" "$output" "$layout" "$argument" "$indexable" ;;
+    project)
+      if [[ ! -s $source ]]; then
+        echo "error: jenny did not emit a page for $address" >&2
+        exit 1
+      fi
+      assert_output_within_dist "$output" || exit 1
+      mkdir -p "$(dirname "$output")"
+      mv "$source" "$output"
+      ;;
+  esac
+done <<< "$routes"
 
 # Discard the route trees the route table did not claim.
 rm -rf "$DIST/post" "$DIST/page" "$DIST/tag"
