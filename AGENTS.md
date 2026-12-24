@@ -6,7 +6,7 @@ Issues live in Linear workspace `jennymaeleidig` (team `JEN`, project `portfolio
 
 ### Triage labels
 
-Five-role vocabulary mapped to Linear labels: `Needs Triage`, `Needs Info`, `Agent Ready`, `Human Only`, `Wont Fix`. See `docs/agents/triage-labels.md`.
+Maps skill triage roles to Linear statuses (`Backlog`, `Todo`, `Done`, `Canceled`, `Duplicate`) and labels (`Needs Triage`, `Needs Info`, `Agent Ready`, `Human Only`); native triage is off, so `needs-triage` is `Backlog` + `Needs Triage`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
