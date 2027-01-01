@@ -91,7 +91,7 @@ test("smokeDist fails when a sitemap.xml <loc> target is missing or empty", () =
   assert.equal(missing.ok, false);
   assert.ok(
     missing.errors.some((e) =>
-      e.includes("https://example.com/projects/demo/"),
+      e.includes(join("projects", "demo", "index.html")),
     ),
   );
 
@@ -100,7 +100,9 @@ test("smokeDist fails when a sitemap.xml <loc> target is missing or empty", () =
   const empty = smokeDist(emptyTargetDir);
   assert.equal(empty.ok, false);
   assert.ok(
-    empty.errors.some((e) => e.includes("https://example.com/projects/demo/")),
+    empty.errors.some((e) =>
+      e.includes(join("projects", "demo", "index.html")),
+    ),
   );
 });
 
