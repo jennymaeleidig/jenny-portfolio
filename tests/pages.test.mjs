@@ -210,6 +210,7 @@ test("every page carries a share card built from the sky poster", () => {
     const page = readFileSync(file, "utf8");
     const where = relative(root, file);
     const title = page.match(/<title>([^<]*)<\/title>/)?.[1];
+    assert.ok(title, `${where} has a title`);
     const shareTitle = title.endsWith(`, ${SITE_NAME}`)
       ? title.slice(0, -`, ${SITE_NAME}`.length)
       : title;
@@ -341,10 +342,25 @@ test("every page has one h1 and real landmarks", () => {
 test("every page preloads the self-hosted font", () => {
   for (const file of htmlFiles) {
     const html = readFileSync(file, "utf8");
-    assert.match(html, /<link[^>]*rel="preload"[^>]*>/);
-    assert.match(html, /href="\/assets\/fonts\/CommitMonoV143-VF\.woff2"/);
-    assert.match(html, /as="font"/);
-    assert.match(html, /type="font\/woff2"/);
+    const where = relative(root, file);
+    const links = html.match(/<link\b[^>]*>/g) ?? [];
+    const preload = links.find((tag) => /\srel\s*=\s*"preload"/.test(tag));
+    assert.ok(preload, `${where} has a font preload link`);
+    assert.match(
+      preload,
+      /\shref\s*=\s*"\/assets\/fonts\/CommitMonoV143-VF\.woff2"/,
+      `${where} preloads CommitMonoV143-VF.woff2`,
+    );
+    assert.match(
+      preload,
+      /\sas\s*=\s*"font"/,
+      `${where} preloads the font as a font`,
+    );
+    assert.match(
+      preload,
+      /\stype\s*=\s*"font\/woff2"/,
+      `${where} declares font/woff2 on the preload link`,
+    );
     assert.match(html, /href="\/assets\/reset\.css"/);
     assert.match(html, /href="\/assets\/site\.css"/);
   }

@@ -269,7 +269,9 @@ test("the sheet insets its content from its own border", () => {
     /\.sheet\s*\{[^}]*padding:\s*var\(--sheet-pad-y\) var\(--sheet-pad-x\)/s,
   );
   assert.match(siteCss, /\.sheet\s*\{[^}]*--sheet-pad-x:\s*3ch/s);
-  const print = siteCss.slice(siteCss.indexOf("@media print"));
+  const printIndex = siteCss.indexOf("@media print");
+  assert.ok(printIndex >= 0, "site.css defines a @media print block");
+  const print = siteCss.slice(printIndex);
   assert.match(
     print,
     /:root,\s*\n\s*:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*light/s,
