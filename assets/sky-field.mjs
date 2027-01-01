@@ -37,7 +37,7 @@ export function hash(x, y, seed, periodX, periodY = 0) {
 }
 
 /** Value noise with smoothstep interpolation between lattice corners. */
-export function valueNoise(x, y, seed, periodX, periodY = 0) {
+function valueNoise(x, y, seed, periodX, periodY = 0) {
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   const xf = x - xi;
