@@ -18,6 +18,11 @@
 # in the sitemap (the 404). `kind` is `layout` for a page rendered through a
 # layout, or `project` for a page jenny rendered and the build relocates.
 
+if [[ -n ${_ROUTES_SH_LOADED:-} ]]; then
+  return 0
+fi
+_ROUTES_SH_LOADED=1
+
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/projects.sh"
 

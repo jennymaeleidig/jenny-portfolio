@@ -13,6 +13,11 @@
 # stream, as ADR-0002 requires; stage.sh refuses a title containing a tab, so
 # the tab is the link's own field boundary.
 
+if [[ -n ${_PROJECTS_SH_LOADED:-} ]]; then
+  return 0
+fi
+_PROJECTS_SH_LOADED=1
+
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 

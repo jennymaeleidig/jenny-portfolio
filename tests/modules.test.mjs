@@ -1175,3 +1175,72 @@ test("a page head escapes HTML metacharacters in canonical and og:url addresses"
     "canonical and og:url must not allow attribute injection",
   );
 });
+
+test("guarded helper scripts are idempotent when sourced twice under set -euo pipefail", () => {
+  const frontmatter = join(root, "scripts", "frontmatter.sh");
+  const cases = [
+    {
+      name: "frontmatter.sh",
+      path: frontmatter,
+      check: `frontmatter_records <(printf -- '---\\ntitle: Hello\\n---\\n')`,
+      expected: "scalar\ttitle\tHello\n",
+    },
+    {
+      name: "lib.sh",
+      path: lib,
+      check: `html_escape 'a & b'`,
+      expected: "a &amp; b",
+    },
+    {
+      name: "projects.sh",
+      path: projects,
+      check: `project_known_field title && echo ok`,
+      expected: "ok\n",
+    },
+    {
+      name: "routes.sh",
+      path: routes,
+      check: `route_known_field address && echo ok`,
+      expected: "ok\n",
+    },
+    {
+      name: "career.sh",
+      path: career,
+      check: `month_label 2026-04`,
+      expected: "April",
+    },
+  ];
+
+  for (const { name, path, check, expected } of cases) {
+    const out = execFileSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\nsource "$1"\nsource "$1"\n${check}`,
+        "modules-test",
+        path,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(out, expected, `${name} works after sourcing twice`);
+  }
+
+  // Verify the include guard short-circuits on a second source rather than
+  // re-evaluating top-level initialization.
+  const vocabOut = execFileSync(
+    "bash",
+    [
+      "-c",
+      `set -euo pipefail
+VOCABULARY_DIR=/first/vocab
+source "$1"
+VOCABULARY_DIR=/second/vocab
+source "$1"
+printf '%s' "$vocabulary_dir"`,
+      "modules-test",
+      lib,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(vocabOut, "/first/vocab");
+});
