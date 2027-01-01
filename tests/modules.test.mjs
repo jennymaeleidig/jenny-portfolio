@@ -1725,48 +1725,47 @@ test("a page head emits modulepreload links under /assets/ for the shared static
 });
 
 test("guarded helper scripts are idempotent when sourced twice under set -euo pipefail", () => {
-  const frontmatter = join(root, "scripts", "frontmatter.sh");
   const cases = [
     {
       name: "frontmatter.sh",
-      path: frontmatter,
+      script: "scripts/frontmatter.sh",
       check: `frontmatter_records <(printf -- '---\\ntitle: Hello\\n---\\n')`,
       expected: "scalar\ttitle\tHello\n",
     },
     {
       name: "lib.sh",
-      path: lib,
+      script: "scripts/lib.sh",
       check: `html_escape 'a & b'`,
       expected: "a &amp; b",
     },
     {
       name: "projects.sh",
-      path: projects,
+      script: "scripts/projects.sh",
       check: `project_known_field title && echo ok`,
       expected: "ok\n",
     },
     {
       name: "routes.sh",
-      path: routes,
+      script: "scripts/routes.sh",
       check: `route_known_field address && echo ok`,
       expected: "ok\n",
     },
     {
       name: "career.sh",
-      path: career,
+      script: "scripts/career.sh",
       check: `month_label 2026-04`,
       expected: "April",
     },
   ];
 
-  for (const { name, path, check, expected } of cases) {
+  for (const { name, script, check, expected } of cases) {
     const out = execFileSync(
       "bash",
       [
         "-c",
         `set -euo pipefail\nsource "$1"\nsource "$1"\n${check}`,
         "modules-test",
-        path,
+        script,
       ],
       { cwd: root, encoding: "utf8" },
     );
@@ -1786,7 +1785,7 @@ VOCABULARY_DIR=/second/vocab
 source "$1"
 printf '%s' "$vocabulary_dir"`,
       "modules-test",
-      lib,
+      "scripts/lib.sh",
     ],
     { cwd: root, encoding: "utf8" },
   );
