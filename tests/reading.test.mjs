@@ -201,6 +201,58 @@ describe("built site", () => {
     );
   });
 
+  test("every page carries a persistent route announcer outside main", () => {
+    for (const file of htmlFiles) {
+      const html = readFileSync(file, "utf8");
+      const rel = relative(root, file);
+      const mainClose = html.indexOf("</main>");
+      const announcerMatch = html.match(
+        /<div\s+id="route-announcer"\s+class="sr-only"\s+role="status"\s+aria-live="polite"\s+aria-atomic="true"><\/div>/,
+      );
+
+      assert.ok(announcerMatch, `${rel} includes #route-announcer`);
+      assert.ok(
+        mainClose !== -1 && announcerMatch.index > mainClose,
+        `${rel} places #route-announcer outside <main>`,
+      );
+    }
+  });
+
+  test("navigation announces route changes and moves focus to the destination heading", () => {
+    const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
+
+    assert.match(
+      nav,
+      /document\.getElementById\("route-announcer"\)/,
+      "nav.js queries #route-announcer",
+    );
+    assert.match(
+      nav,
+      /announcer\.textContent = ""[\s\S]*?requestAnimationFrame\([\s\S]*?announcer\.textContent = text/,
+      "nav.js clears and updates #route-announcer via requestAnimationFrame",
+    );
+    assert.match(
+      nav,
+      /sheet\.querySelector\("h1"\)[\s\S]*?setAttribute\("tabindex", "-1"\)[\s\S]*?focus\(\{ preventScroll: true \}\)/,
+      "focusMain moves programmatic focus to h1 with a fallback to main",
+    );
+    assert.match(
+      siteCss,
+      /\.sr-only\s*\{[^}]*margin:\s*0;/s,
+      "site.css defines .sr-only with margin: 0",
+    );
+    assert.match(
+      siteCss,
+      /main\[tabindex="-1"\]:focus,\s*\nmain h1\[tabindex="-1"\]:focus\s*\{[^}]*outline:\s*none;/s,
+      "site.css suppresses focus outline on programmatic main and h1 focus",
+    );
+    assert.match(
+      siteCss,
+      /:focus-visible\s*\{[^}]*outline:/s,
+      "site.css keeps :focus-visible intact for interactive controls",
+    );
+  });
+
   test("visited links carry no treatment of their own", () => {
     assert.doesNotMatch(
       siteCss,

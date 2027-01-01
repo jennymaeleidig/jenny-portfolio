@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   build,
-  buildFixture,
   escapeRegExp,
   root,
   sharedSite,
@@ -52,7 +51,7 @@ category: software`,
     "# With Frontmatter\n\nThe body is rendered on its own.\n",
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "with-frontmatter", "index.html"),
@@ -81,7 +80,7 @@ links:
     "# All Fields\n\nProse from the same file.\n",
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "all-fields", "index.html"),
@@ -120,7 +119,7 @@ links:
     url: 'https://example.com/notes'`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "titled-links", "index.html"),
@@ -156,7 +155,7 @@ status: shipped
 category: software`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "no-links", "index.html"),
@@ -184,7 +183,7 @@ category: software`,
 Guns & roses, <3 and "quoted" text.`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "ampersands", "index.html"),
@@ -243,6 +242,7 @@ describe("built site", () => {
       const page = readFileSync(file, "utf8");
       const where = relative(root, file);
       const title = page.match(/<title>([^<]*)<\/title>/)?.[1];
+      assert.ok(title, `${where} has a title`);
       const shareTitle = title.endsWith(`, ${SITE_NAME}`)
         ? title.slice(0, -`, ${SITE_NAME}`.length)
         : title;
@@ -349,10 +349,25 @@ describe("built site", () => {
   test("every page preloads the self-hosted font", () => {
     for (const file of htmlFiles) {
       const html = readFileSync(file, "utf8");
-      assert.match(html, /<link[^>]*rel="preload"[^>]*>/);
-      assert.match(html, /href="\/assets\/fonts\/CommitMonoV143-VF\.woff2"/);
-      assert.match(html, /as="font"/);
-      assert.match(html, /type="font\/woff2"/);
+      const where = relative(root, file);
+      const links = html.match(/<link\b[^>]*>/g) ?? [];
+      const preload = links.find((tag) => /\srel\s*=\s*"preload"/.test(tag));
+      assert.ok(preload, `${where} has a font preload link`);
+      assert.match(
+        preload,
+        /\shref\s*=\s*"\/assets\/fonts\/CommitMonoV143-VF\.woff2"/,
+        `${where} preloads CommitMonoV143-VF.woff2`,
+      );
+      assert.match(
+        preload,
+        /\sas\s*=\s*"font"/,
+        `${where} preloads the font as a font`,
+      );
+      assert.match(
+        preload,
+        /\stype\s*=\s*"font\/woff2"/,
+        `${where} declares font/woff2 on the preload link`,
+      );
       assert.match(html, /href="\/assets\/reset\.css"/);
       assert.match(html, /href="\/assets\/site\.css"/);
     }

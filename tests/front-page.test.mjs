@@ -1,6 +1,7 @@
 // The front page, About and Now: what a visitor meets
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -101,6 +102,81 @@ category: software`,
   assert.match(cards[1], /sound/);
   assert.match(cards[1], /2024/);
   assert.doesNotMatch(home, /quiet-web/);
+});
+
+test("a featured project with an empty blurb renders its link and omits card-blurb", () => {
+  const metaDir = mkdtempSync(join(tmpdir(), "portfolio-empty-blurb-meta-"));
+  const distDir = mkdtempSync(join(tmpdir(), "portfolio-empty-blurb-dist-"));
+  const identityFile = join(root, "tests", "fixtures", "site", "identity.sh");
+
+  writeFileSync(
+    join(metaDir, "blurb-free.sh"),
+    `META_SLUG='blurb-free'
+META_TITLE='Blurb Free'
+META_BLURB=''
+META_BLURB_TEXT=''
+META_YEAR='2026'
+META_STATUS='shipped'
+META_CATEGORY='software'
+META_COVER=''
+META_ORDER=''
+META_PUBLICATION=''
+META_FEATURED='true'
+META_TAGS=()
+META_LINKS=()
+`,
+  );
+  writeFileSync(
+    join(metaDir, "with-blurb.sh"),
+    `META_SLUG='with-blurb'
+META_TITLE='With Blurb'
+META_BLURB='<p>Has a short blurb.</p>'
+META_BLURB_TEXT='Has a short blurb.'
+META_YEAR='2025'
+META_STATUS='shipped'
+META_CATEGORY='games'
+META_COVER=''
+META_ORDER=''
+META_PUBLICATION=''
+META_FEATURED='true'
+META_TAGS=()
+META_LINKS=()
+`,
+  );
+
+  const result = spawnSync(join(root, "layouts", "home.sh"), ["/", "true"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      SITE_ROOT: root,
+      SITE_HOST: "https://example.com",
+      META_DIR: metaDir,
+      DIST: distDir,
+      IDENTITY_FILE: identityFile,
+      SKY_LEVERS: "",
+    },
+    encoding: "utf8",
+  });
+
+  assert.equal(result.status, 0, `home.sh failed: ${result.stderr}`);
+  const cards = [
+    ...result.stdout.matchAll(/<li class="card">([\s\S]*?)<\/li>/g),
+  ].map(([, card]) => card);
+  assert.equal(cards.length, 2, "both featured projects render as cards");
+
+  assert.match(cards[0], /<a href="\/projects\/blurb-free\/">Blurb Free<\/a>/);
+  assert.match(cards[0], /<p class="meta">software &middot; 2026<\/p>/);
+  assert.doesNotMatch(
+    cards[0],
+    /<div class="card-blurb">/,
+    "an empty blurb must not render a card-blurb element",
+  );
+
+  assert.match(cards[1], /<a href="\/projects\/with-blurb\/">With Blurb<\/a>/);
+  assert.match(
+    cards[1],
+    /<div class="card-blurb"><p>Has a short blurb\.<\/p><\/div>/,
+  );
 });
 
 // About and Now are hand-written pages, so these tests give the build their
