@@ -15,7 +15,7 @@
  *
  * The surface keeps the seam's shape (`cols`, `rows`, `pixels`, `present()`,
  * `readFrame()`), but the GPU surface cannot expose a CPU-readable `pixels`
- * array without a stall. `pixels` is allocated and left untouched until
+ * array without a stall. `pixels` is allocated lazily on first access or when
  * `readFrame()` is called, which does one `readPixels` after the frame and
  * flips it to top-down order. The frame loop never calls it.
  *
@@ -26,7 +26,7 @@
  */
 
 import { SKY_DEFAULTS } from "./sky-config.mjs";
-import { BIRD_INK, birdLayer } from "./sky-birds.mjs";
+import { BIRD_INK, birdKinematics, birdLayer } from "./sky-birds.mjs";
 import {
   EVOLVE_DRIFT_X,
   SKY_BIAS_SCALE,
@@ -465,7 +465,23 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
     return texture;
   }
 
+  function releaseTextures() {
+    if (fieldTexture) {
+      gl.deleteTexture(fieldTexture);
+      fieldTexture = null;
+    }
+    if (evolveTexture) {
+      gl.deleteTexture(evolveTexture);
+      evolveTexture = null;
+    }
+    if (starTexture) {
+      gl.deleteTexture(starTexture);
+      starTexture = null;
+    }
+  }
+
   function uploadField(scene) {
+    releaseTextures();
     const field = scene.field;
     fieldTexture = makeTexture(field.width, field.height, gl.RG8);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -570,24 +586,26 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
     current = next;
     const { cols, rows } = next.field;
     if (!surface || surface.cols !== cols || surface.rows !== rows) {
+      let pixels = null;
       surface = {
         cols,
         rows,
-        pixels: new Uint8ClampedArray(cols * rows * 4),
+        get pixels() {
+          if (!pixels) pixels = new Uint8ClampedArray(cols * rows * 4);
+          return pixels;
+        },
         present() {},
         readFrame() {
           if (!gl || lost) return null;
           const bytes = new Uint8Array(cols * rows * 4);
           gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+          const target = this.pixels;
           const rowBytes = cols * 4;
           for (let y = 0; y < rows; y += 1) {
             const from = (rows - 1 - y) * rowBytes;
-            surface.pixels.set(
-              bytes.subarray(from, from + rowBytes),
-              y * rowBytes,
-            );
+            target.set(bytes.subarray(from, from + rowBytes), y * rowBytes);
           }
-          return surface.pixels;
+          return target;
         },
       };
     }
@@ -796,33 +814,21 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
         config.birdMaxSlope,
       ]);
 
+      const snap = config.birdSnap >= 0.5;
       for (const bird of birds.birds) {
         if (count >= MAX_BIRDS) break;
         const layer = bird.layer === 0 ? params[0] : params[1];
-        const wing = bird.wing;
-        const raw = state.time * bird.speed + bird.offset;
-        let bx = field.cols + 2 * wing - (raw % bird.span);
+        const { x, y, droop } = birdKinematics(
+          bird,
+          layer,
+          field.cols,
+          state.time,
+          snap,
+        );
 
-        const beat =
-          state.time * flapHz(layer.flap) * bird.flapVariance + bird.phase;
-        let flap = 0.5 + 0.5 * Math.sin(beat * TAU);
-        flap = Math.pow(flap, layer.flapEase);
-        if (layer.invert >= 0.5) flap = 1 - flap;
-        const steps = Math.max(1, Math.round(layer.flapSteps));
-        const stepIndex = Math.round(flap * steps);
-        flap = stepIndex / steps;
-
-        let by = bird.row - (layer.lift / 100) * wing * flap;
-        const snap = config.birdSnap >= 0.5;
-        if (snap) {
-          bx = Math.round(bx);
-          by = Math.round(by);
-        }
-        const droop = layer.droopMax + (layer.droopMin - layer.droopMax) * flap;
-
-        birdA[count * 4] = bx;
-        birdA[count * 4 + 1] = by;
-        birdA[count * 4 + 2] = wing;
+        birdA[count * 4] = x;
+        birdA[count * 4 + 1] = y;
+        birdA[count * 4 + 2] = bird.wing;
         birdA[count * 4 + 3] = droop;
         birdB[count * 4] = bird.layer;
         birdB[count * 4 + 1] = visible;
@@ -874,8 +880,4 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
       return surface;
     },
   };
-}
-
-function flapHz(birdFlap) {
-  return Math.max(0, birdFlap) / 60;
 }
