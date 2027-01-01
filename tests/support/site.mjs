@@ -7,23 +7,17 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, relative, resolve } from "node:path";
 
 import { POSTER, posterHash } from "../../scripts/sky-poster.mjs";
 
-export const root = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-);
+export const root = resolve(import.meta.dirname, "..", "..");
 export const buildScript = join(root, "scripts", "build.sh");
 
-export const SKY_TOKENS = ["sky-1", "sky-2", "sky-3", "sky-4"];
+const SKY_TOKENS = ["sky-1", "sky-2", "sky-3", "sky-4"];
 export const TOKENS = [
   "paper",
   "ink",
@@ -40,7 +34,7 @@ export const NOTCH_TOKENS = ["ink", "accent", "accent-bright", ...SKY_TOKENS];
 // real content: what a test asserts never depends on what Jenny has written
 // this week. Each test that cares writes its own projects into a temp
 // directory and passes them as CONTENT_DIR.
-export const fixtureSite = join(root, "tests", "fixtures", "site");
+const fixtureSite = join(root, "tests", "fixtures", "site");
 export const FIXTURE_ENV = {
   CONTENT_DIR: join(fixtureSite, "projects"),
   CAREER_DIR: join(fixtureSite, "career"),
@@ -58,6 +52,10 @@ export function build(dist, env = {}) {
   });
 }
 
+// Only negative tests that inspect exit codes and stderr should call
+// buildFixture: it runs spawnSync and returns the raw result without throwing.
+// Positive fixture tests should call build(dist, { CONTENT_DIR: content }) so
+// non-zero exits fail immediately with status and stderr.
 export function buildFixture(content, dist) {
   return spawnSync(buildScript, [dist], {
     cwd: root,
@@ -114,7 +112,7 @@ export const CAREER_SECTIONS = [
   "skills",
 ];
 
-export function filters(html) {
+function filters(html) {
   return (
     html.match(
       /<nav aria-label="(?:Categories|Career sections)">([\s\S]*?)<\/nav>/,
@@ -154,12 +152,12 @@ export function walk(dir) {
   });
 }
 
-export function channel(value) {
+function channel(value) {
   const c = value / 255;
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
-export function luminance(hex) {
+function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map((index) =>
     parseInt(hex.slice(index, index + 2), 16),
   );
@@ -244,62 +242,145 @@ export function articleSlugs() {
 }
 
 // The fixture site, built once for the whole run. Every test file reads the
-// same pages, so the build is keyed by a fingerprint of what it was built
-// from: a stale tree is never reused. Each process without the marker builds
-// its own staging tree and the first rename wins; the rest discard theirs.
+// same pages, so the build is keyed by a content fingerprint of what it was
+// built from (including active vocabulary and ambient build env): a stale tree
+// is never reused. Each process without the marker builds its own staging tree
+// and the first rename wins; the rest discard theirs.
 const FINGERPRINT_SOURCES = [
   "scripts",
   "layouts",
   "assets",
   "vendor",
+  "vocabulary",
   "tests/fixtures/site",
 ];
 
-function fingerprint() {
+function resolveVocabularyDir(env = process.env, baseDir = root) {
+  return env.VOCABULARY_DIR
+    ? resolve(baseDir, env.VOCABULARY_DIR)
+    : join(baseDir, "vocabulary");
+}
+
+function isRenameRaceError(error, targetDir, exists = existsSync) {
+  const code = error?.code;
+  return (
+    code === "EEXIST" ||
+    code === "ENOTEMPTY" ||
+    (code === "EPERM" && exists(targetDir))
+  );
+}
+
+export function fingerprint({
+  env = process.env,
+  baseDir = root,
+  sources = FINGERPRINT_SOURCES,
+} = {}) {
+  const vocabularyDir = resolveVocabularyDir(env, baseDir);
+  const assetBase = env.ASSET_BASE || "/assets";
+  const stylesheet = env.STYLESHEET || `${assetBase}/site.css`;
+  const skyLevers = env.SKY_LEVERS || "";
+
   const hash = createHash("sha256");
-  for (const source of FINGERPRINT_SOURCES) {
-    for (const file of walk(join(root, source)).sort()) {
-      const stats = statSync(file);
-      hash.update(`${relative(root, file)}:${stats.size}:${stats.mtimeMs}
-`);
+  const effectiveEnv = [
+    ["VOCABULARY_DIR", vocabularyDir],
+    ["SKY_LEVERS", skyLevers],
+    ["ASSET_BASE", assetBase],
+    ["STYLESHEET", stylesheet],
+  ];
+  for (const [key, value] of effectiveEnv) {
+    hash.update(`env:${key}=${value}\0`);
+  }
+
+  for (const source of sources) {
+    const sourceDir =
+      source === "vocabulary" ? vocabularyDir : resolve(baseDir, source);
+    if (!existsSync(sourceDir)) {
+      hash.update(`missing:${source}\0`);
+      continue;
+    }
+    for (const file of walk(sourceDir).sort()) {
+      const rel =
+        source === "vocabulary"
+          ? `vocabulary/${relative(sourceDir, file)}`
+          : relative(baseDir, file);
+      const content = readFileSync(file);
+      hash.update(`file:${rel}\0${content.length}\0`);
+      hash.update(content);
+      hash.update("\0");
     }
   }
   return hash.digest("hex").slice(0, 16);
 }
 
-let shared;
+const sharedByDir = new Map();
 
-export async function sharedSite() {
-  if (shared) {
-    return shared;
-  }
-  const dir = join(tmpdir(), `portfolio-build-${fingerprint()}`);
+export async function sharedSite(options = {}) {
+  const {
+    env = process.env,
+    tmpDir = tmpdir(),
+    rename = renameSync,
+    exists = existsSync,
+    waitMs = 120_000,
+    pollMs = 50,
+    sources = FINGERPRINT_SOURCES,
+    baseDir = root,
+  } = options;
+  const buildSite =
+    options.buildSite ??
+    (options.env ? (dist) => build(dist, options.env) : build);
+  const useDefaultCache = Object.keys(options).length === 0;
+  const dir = join(
+    tmpDir,
+    `portfolio-build-${fingerprint({ env, baseDir, sources })}`,
+  );
   const marker = join(dir, "index.html");
-  if (!existsSync(marker)) {
-    const staging = mkdtempSync(join(tmpdir(), "portfolio-build-staging-"));
-    build(staging);
+  if (useDefaultCache && sharedByDir.has(dir) && exists(marker)) {
+    return sharedByDir.get(dir);
+  }
+  if (!exists(marker)) {
+    let staging;
     try {
-      renameSync(staging, dir);
-    } catch {
-      // Another file finished first and built the same tree.
-      rmSync(staging, { recursive: true, force: true });
+      staging = mkdtempSync(join(tmpDir, "portfolio-build-staging-"));
+      buildSite(staging);
+      try {
+        rename(staging, dir);
+        staging = undefined;
+      } catch (error) {
+        if (!isRenameRaceError(error, dir, exists)) {
+          const wrapped = new Error(
+            `failed to publish shared build from ${staging} to ${dir} (${error?.code ?? "unknown"}): ${error?.message ?? error}`,
+            { cause: error },
+          );
+          if (error?.code) {
+            wrapped.code = error.code;
+          }
+          throw wrapped;
+        }
+      }
+    } finally {
+      if (staging) {
+        rmSync(staging, { recursive: true, force: true });
+      }
     }
-    const deadline = Date.now() + 120_000;
-    while (!existsSync(marker)) {
+    const deadline = Date.now() + waitMs;
+    while (!exists(marker)) {
       if (Date.now() > deadline) {
         throw new Error(`the shared build never appeared at ${dir}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
   }
-  shared = {
+  const result = {
     output: dir,
     htmlFiles: walk(dir).filter(
       (path) => path.endsWith(".html") && !isRedirectPage(path),
     ),
     siteCss: readFileSync(join(dir, "assets", "site.css"), "utf8"),
   };
-  return shared;
+  if (useDefaultCache) {
+    sharedByDir.set(dir, result);
+  }
+  return result;
 }
 
 export { POSTER, posterHash };
