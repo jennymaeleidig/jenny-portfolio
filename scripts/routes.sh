@@ -31,11 +31,21 @@ route_known_field() {
   esac
 }
 
-# One route's named fields, unit-separated.
+# One route's named fields, unit-separated. When `output` is omitted (empty),
+# compute it lazily via parameter expansion only if the caller asks for it.
 route_row() {
   local address=$1 output=$2 indexable=$3 kind=$4 layout=$5 argument=$6 source=$7
   shift 7
   local field value first=1
+  if [[ -z $output ]]; then
+    for field in "$@"; do
+      if [[ $field == output ]]; then
+        _route_resolve_output "$address" || return 1
+        output=$_route_output_reply
+        break
+      fi
+    done
+  fi
   for field in "$@"; do
     case $field in
       address) value=$address ;;
@@ -56,15 +66,17 @@ route_row() {
   printf '\n'
 }
 
-# Where an address's page lands under DIST.
-route_output() {
+# Resolve where an address's page lands under DIST into `_route_output_reply`
+# without spawning a subshell.
+_route_resolve_output() {
   local address=$1
+  _route_output_reply=""
   if [[ -z $address || $address != /* || $address == *\\* || $address == *//* ]]; then
     echo "error: invalid route address '$address'" >&2
     return 1
   fi
   if [[ $address == / ]]; then
-    printf '%s/index.html' "${DIST%/}"
+    _route_output_reply="${DIST%/}/index.html"
     return 0
   fi
 
@@ -91,7 +103,13 @@ route_output() {
     [[ -n $rest ]] || break
   done
 
-  printf '%s%s/index.html' "${DIST%/}" "${address%/}"
+  _route_output_reply="${DIST%/}${address%/}/index.html"
+}
+
+# Where an address's page lands under DIST.
+route_output() {
+  _route_resolve_output "$1" || return 1
+  printf '%s' "$_route_output_reply"
 }
 
 # One project page's route. post.sh names its own address while jenny renders
@@ -100,70 +118,113 @@ project_route() {
   local slug=$1
   shift
   local -a fields=("$@")
-  local field address output source
-  for field in "${fields[@]}"; do
-    route_known_field "$field" || return 1
+  local i count=${#fields[@]} address source
+  for ((i = 0; i < count; i++)); do
+    route_known_field "${fields[i]}" || return 1
   done
   address="/projects/$slug/"
-  output=$(route_output "$address") || return 1
   source="${DIST%/}/post/$slug.html"
-  route_row "$address" "$output" true project "" "" "$source" "${fields[@]}"
+  route_row "$address" "" true project "" "" "$source" "${fields[@]+"${fields[@]}"}"
+}
+
+# Cached layout route table in parallel Bash 3.2 indexed arrays. Preserved
+# across repeated sources of this file when `vocabulary_dir` has not changed.
+_layout_route_cache_loaded=${_layout_route_cache_loaded:-0}
+_layout_route_cache_vocab_dir=${_layout_route_cache_vocab_dir:-}
+
+_layout_routes_append() {
+  _layout_route_addresses+=("$1")
+  _layout_route_indexables+=("$2")
+  _layout_route_layouts+=("$3")
+  _layout_route_arguments+=("$4")
+}
+
+_layout_routes_load() {
+  local i count category section
+  _layout_route_addresses=()
+  _layout_route_indexables=()
+  _layout_route_layouts=()
+  _layout_route_arguments=()
+  _layout_route_cache_loaded=0
+  _layout_route_cache_vocab_dir=""
+
+  _layout_routes_append / true home ""
+
+  # The catalogue sits at /work/projects/, the same shape as /work/career/, and
+  # the bare /work/ address forwards to it. The redirect's target is spelled
+  # here rather than asked of route_address, which would re-enter this table.
+  _layout_routes_append /work/projects/ true work ""
+  _layout_routes_append /work/ false redirect /work/projects/
+
+  if ! _vocabulary_read categories; then
+    _layout_route_addresses=()
+    _layout_route_indexables=()
+    _layout_route_layouts=()
+    _layout_route_arguments=()
+    return 1
+  fi
+  count=${#_vocab_words[@]}
+  for ((i = 0; i < count; i++)); do
+    category=${_vocab_words[i]}
+    _layout_routes_append "/work/$category/" true work "$category"
+  done
+
+  _layout_routes_append /work/career/ true career ""
+
+  if ! _vocabulary_read career-sections; then
+    _layout_route_addresses=()
+    _layout_route_indexables=()
+    _layout_route_layouts=()
+    _layout_route_arguments=()
+    return 1
+  fi
+  count=${#_vocab_words[@]}
+  for ((i = 0; i < count; i++)); do
+    section=${_vocab_words[i]}
+    _layout_routes_append "/work/career/$section/" true career "$section"
+  done
+
+  _layout_routes_append /about/ true about ""
+  _layout_routes_append /now/ true now ""
+
+  # The 404 is a page with no address to claim: it answers unknown paths and
+  # asks not to be indexed.
+  _layout_routes_append /404/ false 404 ""
+
+  _layout_route_cache_vocab_dir=$vocabulary_dir
+  _layout_route_cache_loaded=1
+}
+
+_layout_routes_ensure() {
+  if ((_layout_route_cache_loaded)) && [[ $_layout_route_cache_vocab_dir == "$vocabulary_dir" ]]; then
+    return 0
+  fi
+  _layout_routes_load
 }
 
 # Emit the routes the build renders through a layout. This is the address
 # table a navigation link reads, and it needs no project records.
 layout_route_records() {
   local -a fields=("$@")
-  local field category section output categories sections
-  for field in "${fields[@]}"; do
-    route_known_field "$field" || return 1
+  local i count=${#fields[@]}
+  for ((i = 0; i < count; i++)); do
+    route_known_field "${fields[i]}" || return 1
   done
 
-  output=$(route_output /) || return 1
-  route_row / "$output" true layout home "" "" "${fields[@]}"
+  _layout_routes_ensure || return 1
 
-  # The catalogue sits at /work/projects/, the same shape as /work/career/, and
-  # the bare /work/ address forwards to it. The redirect's target is spelled
-  # here rather than asked of route_address, which would re-enter this table.
-  output=$(route_output /work/projects/) || return 1
-  route_row /work/projects/ "$output" true \
-    layout work "" "" "${fields[@]}"
-  output=$(route_output /work/) || return 1
-  route_row /work/ "$output" false \
-    layout redirect /work/projects/ "" "${fields[@]}"
-
-  categories=$(vocabulary_words categories) || return 1
-  if [[ -n $categories ]]; then
-    while IFS= read -r category; do
-      [[ -n $category ]] || continue
-      output=$(route_output "/work/$category/") || return 1
-      route_row "/work/$category/" "$output" true \
-        layout work "$category" "" "${fields[@]}"
-    done <<< "$categories"
-  fi
-
-  output=$(route_output /work/career/) || return 1
-  route_row /work/career/ "$output" true layout career "" "" "${fields[@]}"
-
-  sections=$(vocabulary_words career-sections) || return 1
-  if [[ -n $sections ]]; then
-    while IFS= read -r section; do
-      [[ -n $section ]] || continue
-      output=$(route_output "/work/career/$section/") || return 1
-      route_row "/work/career/$section/" "$output" true \
-        layout career "$section" "" "${fields[@]}"
-    done <<< "$sections"
-  fi
-
-  output=$(route_output /about/) || return 1
-  route_row /about/ "$output" true layout about "" "" "${fields[@]}"
-  output=$(route_output /now/) || return 1
-  route_row /now/ "$output" true layout now "" "" "${fields[@]}"
-
-  # The 404 is a page with no address to claim: it answers unknown paths and
-  # asks not to be indexed.
-  output=$(route_output /404/) || return 1
-  route_row /404/ "$output" false layout 404 "" "" "${fields[@]}"
+  count=${#_layout_route_addresses[@]}
+  for ((i = 0; i < count; i++)); do
+    route_row \
+      "${_layout_route_addresses[i]}" \
+      "" \
+      "${_layout_route_indexables[i]}" \
+      layout \
+      "${_layout_route_layouts[i]}" \
+      "${_layout_route_arguments[i]}" \
+      "" \
+      "${fields[@]+"${fields[@]}"}" || return 1
+  done
 }
 
 # Emit the route table once: every layout route, then every publishable
@@ -173,13 +234,13 @@ route_records() {
   local -a fields=("$@")
   local slug publishable projects
 
-  layout_route_records "${fields[@]}" || return 1
+  layout_route_records "${fields[@]+"${fields[@]}"}" || return 1
 
   projects=$(project_records slug publishable) || return 1
   if [[ -n $projects ]]; then
     while IFS=$'\037' read -r slug publishable; do
       [[ $publishable == true ]] || continue
-      project_route "$slug" "${fields[@]}" || return 1
+      project_route "$slug" "${fields[@]+"${fields[@]}"}" || return 1
     done <<< "$projects"
   fi
 }
@@ -188,17 +249,15 @@ route_records() {
 # layout and its optional argument, the same words the route table reads from
 # the vocabulary, and never spell an address.
 route_address() {
-  local layout=$1 argument=${2:-}
-  local address record_layout record_argument records
-  records=$(layout_route_records address layout argument) || return 1
-  if [[ -n $records ]]; then
-    while IFS=$'\037' read -r address record_layout record_argument; do
-      if [[ $record_layout == "$layout" && $record_argument == "$argument" ]]; then
-        printf '%s' "$address"
-        return 0
-      fi
-    done <<< "$records"
-  fi
+  local layout=${1:-} argument=${2:-}
+  _layout_routes_ensure || return 1
+  local i count=${#_layout_route_addresses[@]}
+  for ((i = 0; i < count; i++)); do
+    if [[ ${_layout_route_layouts[i]} == "$layout" && ${_layout_route_arguments[i]} == "$argument" ]]; then
+      printf '%s' "${_layout_route_addresses[i]}"
+      return 0
+    fi
+  done
   local suffix=''
   [[ -n $argument ]] && suffix=" with argument '$argument'"
   echo "error: no route for layout '$layout'$suffix" >&2
@@ -255,5 +314,10 @@ project_row_records() {
       printf '%s' "$value"
     done
     printf '\n'
-  done < <(project_records slug publishable publication "${record_fields[@]}")
+  done < <(project_records slug publishable publication "${record_fields[@]+"${record_fields[@]}"}")
 }
+
+# Preload the layout route cache in the parent shell when this module is
+# sourced so command substitutions like $(route_address home) inherit the
+# populated indexed arrays without re-reading vocabulary files.
+_layout_routes_ensure || return 1
