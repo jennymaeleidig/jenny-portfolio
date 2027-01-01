@@ -132,9 +132,11 @@ project_links() {
   (
     # shellcheck source=/dev/null
     source "$meta"
-    for entry in "${META_LINKS[@]}"; do
-      printf '%s\n' "$entry"
-    done
+    if ((${#META_LINKS[@]})); then
+      for entry in "${META_LINKS[@]}"; do
+        printf '%s\n' "$entry"
+      done
+    fi
   )
 }
 
@@ -145,8 +147,10 @@ project_tags() {
   (
     # shellcheck source=/dev/null
     source "$meta"
-    for tag in "${META_TAGS[@]}"; do
-      printf '%s\n' "$tag"
-    done
+    if ((${#META_TAGS[@]})); then
+      for tag in "${META_TAGS[@]}"; do
+        printf '%s\n' "$tag"
+      done
+    fi
   )
 }

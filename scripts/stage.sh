@@ -29,7 +29,9 @@ for file in "$content_dir"/*.md; do
     fail "$name" "filename must match ^[a-z0-9-]+$"
   fi
 
-  if [[ $(head -n 1 "$file") != "---" ]]; then
+  first_line=$(head -n 1 "$file")
+  first_line=${first_line%$'\r'}
+  if [[ $first_line != "---" ]]; then
     fail "$name" "missing frontmatter"
   fi
 
