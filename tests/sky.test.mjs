@@ -31,7 +31,10 @@ import {
   updateStarGains,
 } from "../assets/sky-core.mjs";
 import { build as buildField } from "../assets/sky-field.mjs";
-import { build as buildBirdLayer } from "../assets/sky-birds.mjs";
+import {
+  birdKinematics,
+  build as buildBirdLayer,
+} from "../assets/sky-birds.mjs";
 import { defaultsText } from "../assets/sky-levers.mjs";
 import { build as buildStar } from "../assets/sky-stars.mjs";
 import { createCpuRenderer } from "../assets/sky-renderer.mjs";
@@ -1398,6 +1401,128 @@ function inkBlocks(pixels, cols, rows) {
   }
   return found;
 }
+
+test("birdKinematics computes drift wrapping, flap easing, inversion, quantisation, lift, snapping and droop", () => {
+  const baseBird = {
+    wing: 10,
+    speed: 25,
+    row: 40,
+    phase: 0,
+    flapVariance: 1,
+    span: 160,
+    offset: 12.25,
+  };
+  const baseLayer = {
+    flap: 60, // 1 Hz
+    flapEase: 1,
+    invert: 0,
+    flapSteps: 4,
+    lift: 20,
+    droopMax: 0.1,
+    droopMin: 0.9,
+  };
+  const cols = 100;
+
+  // Drift and wrapping at span (time = 0 vs time = span / speed).
+  const atStart = birdKinematics(baseBird, baseLayer, cols, 0, false);
+  assert.equal(atStart.x, cols + 2 * baseBird.wing - 12.25);
+  assert.equal(atStart.stepIndex, 2); // sin(0) = 0 -> flap = 0.5 -> step 2/4
+  assert.equal(atStart.y, 40 - (20 / 100) * 10 * 0.5);
+  assert.equal(atStart.droop, 0.1 + (0.9 - 0.1) * 0.5);
+
+  const afterWrap = birdKinematics(
+    baseBird,
+    baseLayer,
+    cols,
+    baseBird.span / baseBird.speed,
+    false,
+  );
+  assert.ok(
+    Math.abs(afterWrap.x - atStart.x) < 1e-12,
+    "drift wraps cleanly after one full span",
+  );
+
+  // Beat phase peak (t = 0.25 at 1 Hz -> sin(pi/2) = 1) and trough (t = 0.75 -> sin(3pi/2) = -1).
+  const peak = birdKinematics(baseBird, baseLayer, cols, 0.25, false);
+  assert.equal(peak.stepIndex, 4);
+  assert.equal(peak.y, 40 - (20 / 100) * 10 * 1);
+  assert.equal(peak.droop, 0.9);
+
+  const trough = birdKinematics(baseBird, baseLayer, cols, 0.75, false);
+  assert.equal(trough.stepIndex, 0);
+  assert.equal(trough.y, 40);
+  assert.equal(trough.droop, 0.1);
+
+  // Flap easing bends intermediate values before quantisation.
+  const eased = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapEase: 2 },
+    cols,
+    0,
+    false,
+  );
+  // sin(0) -> 0.5, 0.5^2 = 0.25 -> stepIndex = round(0.25 * 4) = 1
+  assert.equal(eased.stepIndex, 1);
+  assert.equal(eased.y, 40 - (20 / 100) * 10 * 0.25);
+  assert.equal(eased.droop, 0.1 + (0.9 - 0.1) * 0.25);
+
+  // Inversion flips the eased flap around 1 before quantisation.
+  const inverted = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapEase: 2, invert: 1 },
+    cols,
+    0,
+    false,
+  );
+  // 1 - 0.25 = 0.75 -> stepIndex = 3
+  assert.equal(inverted.stepIndex, 3);
+  assert.equal(inverted.y, 40 - (20 / 100) * 10 * 0.75);
+  assert.equal(inverted.droop, 0.1 + (0.9 - 0.1) * 0.75);
+
+  // Non-positive flap rate clamps via flapHz to 0 Hz, holding phase constant.
+  const frozen = birdKinematics(
+    { ...baseBird, phase: 0.25 },
+    { ...baseLayer, flap: -30 },
+    cols,
+    10,
+    false,
+  );
+  assert.equal(frozen.stepIndex, 4);
+
+  // Step quantisation clamps steps to at least 1.
+  const oneStep = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapSteps: 0 },
+    cols,
+    0,
+    false,
+  );
+  assert.equal(oneStep.stepIndex, 1);
+  assert.equal(oneStep.droop, 0.9);
+
+  // Whole-block snapping rounds x and y when enabled and leaves fractions when off.
+  const unsnapped = birdKinematics(
+    { ...baseBird, offset: 12.6, wing: 7.5 },
+    { ...baseLayer, lift: 10 },
+    cols,
+    0,
+    false,
+  );
+  assert.ok(!Number.isInteger(unsnapped.x), "unsnapped x keeps its fraction");
+  assert.ok(!Number.isInteger(unsnapped.y), "unsnapped y keeps its fraction");
+
+  const snapped = birdKinematics(
+    { ...baseBird, offset: 12.6, wing: 7.5 },
+    { ...baseLayer, lift: 10 },
+    cols,
+    0,
+    true,
+  );
+  assert.equal(snapped.x, Math.round(unsnapped.x));
+  assert.equal(snapped.y, Math.round(unsnapped.y));
+  assert.equal(snapped.stepIndex, unsnapped.stepIndex);
+  assert.equal(snapped.droop, unsnapped.droop);
+});
 
 test("the bird layer is deterministic for a seed", () => {
   const times = [0, 0.7, 2.3, 5.1];

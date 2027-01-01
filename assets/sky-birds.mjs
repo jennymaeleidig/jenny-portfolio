@@ -26,6 +26,7 @@ function flapHz(birdFlap) {
 }
 
 const BIRD_PERIOD = 1 << 30;
+const TAU = Math.PI * 2;
 
 function birdHash(i, layer, seed, offset) {
   return hash(i, layer * 16 + offset, (seed + offset) | 0, BIRD_PERIOD);
@@ -319,6 +320,47 @@ function blitStamp(stamp, step, bx, by, back, frame, visible, denom) {
 }
 
 /**
+ * One bird's kinematics at a given animation time: horizontal drift along its
+ * pass, eased and quantised flap beat, vertical lift, optional whole-block
+ * snapping, and wing droop.
+ */
+export function birdKinematics(bird, layer, cols, time, snap) {
+  const wing = bird.wing;
+
+  // Drift: right to left, wrapping off-screen left back to off-screen
+  // right, so a bird is always somewhere on its own pass and never appears
+  // mid-sky. Before its entry offset it sits further off-screen right, so
+  // the whole bird layer enters from the same edge.
+  const raw = time * bird.speed + bird.offset;
+  let x = cols + 2 * wing - (raw % bird.span);
+
+  // Flap: eased sine at this bird's rolled rate, held in steps, one phase
+  // for droop and bob alike.
+  const beat = time * flapHz(layer.flap) * bird.flapVariance + bird.phase;
+  let flap = 0.5 + 0.5 * Math.sin(beat * TAU);
+  flap = Math.pow(flap, layer.flapEase);
+  if (layer.invert >= 0.5) flap = 1 - flap;
+  const steps = Math.max(1, Math.round(layer.flapSteps));
+  const stepIndex = Math.round(flap * steps);
+  flap = stepIndex / steps;
+
+  // The derived bob: amplitude follows the wing, sign follows the beat.
+  let y = bird.row - (layer.lift / 100) * wing * flap;
+
+  // Whole-block snapping: the silhouette is pixel-identical between steps,
+  // so drift and bob advance a block at a time instead of re-cutting every
+  // block's coverage each frame.
+  if (snap) {
+    x = Math.round(x);
+    y = Math.round(y);
+  }
+
+  const droop = layer.droopMax + (layer.droopMin - layer.droopMax) * flap;
+
+  return { x, y, stepIndex, droop };
+}
+
+/**
  * Stamp the bird layer onto the painted sheet. One shared phase per bird drives
  * both the droop and the bob, so they cannot drift apart; the bob amplitude
  * is derived from the wing (a bigger wing lifts more) and rides the power
@@ -335,7 +377,6 @@ function paintBirdLayer(layerState, frame) {
   const denom = n * n;
   const maxSlope = config.birdMaxSlope;
   const snap = config.birdSnap >= 0.5;
-  const TAU = Math.PI * 2;
   const params = [birdLayer(config, 0), birdLayer(config, 1)];
   const shaping = params.map((layer) => stampShaping(layer, config));
   const stamped = shaping.map(
@@ -347,34 +388,12 @@ function paintBirdLayer(layerState, frame) {
     const layer = params[bird.layer];
     const back = bird.layer === 1;
     const wing = bird.wing;
-
-    // Drift: right to left, wrapping off-screen left back to off-screen
-    // right, so a bird is always somewhere on its own pass and never appears
-    // mid-sky. Before its entry offset it sits further off-screen right, so
-    // the whole bird layer enters from the same edge.
-    const raw = time * bird.speed + bird.offset;
-    let bx = cols + 2 * wing - (raw % bird.span);
-
-    // Flap: eased sine at this bird's rolled rate, held in steps, one phase
-    // for droop and bob alike.
-    const beat = time * flapHz(layer.flap) * bird.flapVariance + bird.phase;
-    let flap = 0.5 + 0.5 * Math.sin(beat * TAU);
-    flap = Math.pow(flap, layer.flapEase);
-    if (layer.invert >= 0.5) flap = 1 - flap;
-    const steps = Math.max(1, Math.round(layer.flapSteps));
-    const stepIndex = Math.round(flap * steps);
-    flap = stepIndex / steps;
-
-    // The derived bob: amplitude follows the wing, sign follows the beat.
-    let by = bird.row - (layer.lift / 100) * wing * flap;
-
-    // Whole-block snapping: the silhouette is pixel-identical between steps,
-    // so drift and bob advance a block at a time instead of re-cutting every
-    // block's coverage each frame.
-    if (snap) {
-      bx = Math.round(bx);
-      by = Math.round(by);
-    }
+    const {
+      x: bx,
+      y: by,
+      stepIndex,
+      droop,
+    } = birdKinematics(bird, layer, cols, time, snap);
 
     if (stamped[bird.layer]) {
       blitStamp(
@@ -392,7 +411,6 @@ function paintBirdLayer(layerState, frame) {
 
     // A continuous or retuned bird layer has no stamp to blit, so it re-cuts
     // each block from the wing maths.
-    const droop = layer.droopMax + (layer.droopMin - layer.droopMax) * flap;
     const tol = thickness;
     const yMax = wing * (layer.body * Math.sqrt(layer.spread) + tol * 2);
     const yLo = Math.max(0, Math.floor(by - yMax));
