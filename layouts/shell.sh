@@ -187,6 +187,7 @@ shell_main_close() {
   # The footer pairs the email with the location, which stays plain text.
   cat <<EOF
       <footer class="site-footer"><a href="mailto:${email_html}">${email_html}</a>${location_html}$(palette_strip)</footer>
+      <div id="route-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>
 EOF
 }

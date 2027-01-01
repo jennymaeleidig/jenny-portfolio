@@ -311,6 +311,90 @@ test("a trailing carriage return never reaches a value", () => {
   assert.equal(shell(`frontmatter_value "${file}" key`), "value\n");
 });
 
+test("CRLF frontmatter files parse and stage identically to LF files", () => {
+  const lfSource = [
+    "---",
+    "year: 2026",
+    "status: shipped",
+    "category: software",
+    "tags: [shell, parser]",
+    "links:",
+    "  - title: 'Repo'",
+    "    url: 'https://example.com/repo'",
+    "---",
+    "# CRLF Project",
+    "",
+    "Opening paragraph with *emphasis*.",
+    "",
+    "Second paragraph.",
+    "",
+  ].join("\n");
+  const crlfSource = lfSource.replace(/\n/g, "\r\n");
+
+  const lfFile = page(lfSource);
+  const crlfFile = page(crlfSource);
+
+  assert.equal(
+    shell(`frontmatter_records "${crlfFile}"`),
+    shell(`frontmatter_records "${lfFile}"`),
+    "frontmatter_records must emit identical records for CRLF and LF files",
+  );
+  assert.equal(
+    shell(`frontmatter_scalars "${crlfFile}"`),
+    shell(`frontmatter_scalars "${lfFile}"`),
+    "frontmatter_scalars must emit identical scalars for CRLF and LF files",
+  );
+  const crlfBody = shell(`frontmatter_body "${crlfFile}"`);
+  assert.equal(
+    crlfBody,
+    shell(`frontmatter_body "${lfFile}"`),
+    "frontmatter_body must emit identical LF body for CRLF and LF files",
+  );
+  assert.equal(
+    crlfBody.includes("\r"),
+    false,
+    "frontmatter_body must strip carriage returns from body lines",
+  );
+
+  const lfContent = mkdtempSync(join(tmpdir(), "stage-lf-content-"));
+  const lfStaging = mkdtempSync(join(tmpdir(), "stage-lf-out-"));
+  const lfMeta = mkdtempSync(join(tmpdir(), "stage-lf-meta-"));
+  writeFileSync(join(lfContent, "crlf-project.md"), lfSource);
+
+  const crlfContent = mkdtempSync(join(tmpdir(), "stage-crlf-content-"));
+  const crlfStaging = mkdtempSync(join(tmpdir(), "stage-crlf-out-"));
+  const crlfMeta = mkdtempSync(join(tmpdir(), "stage-crlf-meta-"));
+  writeFileSync(join(crlfContent, "crlf-project.md"), crlfSource);
+
+  const stageScript = join(root, "scripts", "stage.sh");
+  const lfResult = spawnSync(
+    stageScript,
+    [lfContent, lfStaging, lfMeta, root],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  );
+  const crlfResult = spawnSync(
+    stageScript,
+    [crlfContent, crlfStaging, crlfMeta, root],
+    { cwd: root, encoding: "utf8" },
+  );
+
+  assert.equal(lfResult.status, 0, `LF stage failed: ${lfResult.stderr}`);
+  assert.equal(crlfResult.status, 0, `CRLF stage failed: ${crlfResult.stderr}`);
+  assert.equal(
+    readFileSync(join(crlfMeta, "crlf-project.sh"), "utf8"),
+    readFileSync(join(lfMeta, "crlf-project.sh"), "utf8"),
+    "staged sidecar must match between CRLF and LF sources",
+  );
+  assert.equal(
+    readFileSync(join(crlfStaging, "2026-01-01 crlf-project.md"), "utf8"),
+    readFileSync(join(lfStaging, "2026-01-01 crlf-project.md"), "utf8"),
+    "staged markdown body must match between CRLF and LF sources",
+  );
+});
+
 test("frontmatter records reject ASCII control characters in scalars, items and pairs", () => {
   /** @type {Array<[string, string[], string]>} */
   const cases = [
@@ -884,6 +968,37 @@ test("links and tags are ordered record streams, not fields on a row", () => {
     shellIn(projects, "project_tags alpha", { META_DIR: dir }),
     "c++\nnarrative\n",
   );
+});
+
+test("empty META_LINKS and META_TAGS arrays exit zero with empty output under set -euo pipefail", () => {
+  const dir = projectDir();
+  projectSidecar(dir, "empty-arrays", {
+    META_LINKS: "()",
+    META_TAGS: "()",
+  });
+
+  for (const fn of ["project_links", "project_tags"]) {
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\nsource "$1"\n${fn} empty-arrays`,
+        "t",
+        projects,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, META_DIR: dir },
+      },
+    );
+    assert.equal(
+      result.status,
+      0,
+      `${fn} must exit zero on empty array under set -u: ${result.stderr}`,
+    );
+    assert.equal(result.stdout, "", `${fn} must emit empty output`);
+  }
 });
 
 test("an unknown project field is an error, not an empty column", () => {
