@@ -888,6 +888,87 @@ test("an unknown career field fails, naming the file", () => {
   );
 });
 
+test("non-scalar and malformed career frontmatter lines fail, naming the file", () => {
+  const cases = [
+    [
+      "experience",
+      "list-field",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\ntags:\n  - bash",
+    ],
+    [
+      "experience",
+      "nested-map",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nmeta:\n  team: platform",
+    ],
+    [
+      "experience",
+      "links-list",
+      'employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nlinks:\n  - title: "Site"\n    url: "https://example.com"',
+    ],
+    [
+      "experience",
+      "malformed-line",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nnot valid yaml",
+    ],
+    [
+      "education",
+      "edu-list",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nhonors:\n  - Dean's List",
+    ],
+    [
+      "education",
+      "edu-map",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nmeta:\n  track: systems",
+    ],
+    [
+      "education",
+      "edu-malformed",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nnot valid yaml",
+    ],
+  ];
+
+  for (const [section, name, frontmatter] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), `career-${name}-`));
+    careerEntry(dir, section, name, frontmatter);
+
+    assert.throws(
+      () => shellIn(career, `career_section_records ${section} "${dir}"`),
+      (error) => {
+        const failure = /** @type {{ stderr?: string, message?: string }} */ (
+          error
+        );
+        return new RegExp(`${name}\\.md`).test(
+          String(failure.stderr ?? failure.message),
+        );
+      },
+      `${section}/${name}.md must fail validation`,
+    );
+  }
+});
+
+test("date_label prints out-of-range YYYY-MM months and freeform dates unchanged", () => {
+  assert.equal(shellIn(career, `date_label "2024-00"`), "2024-00");
+  assert.equal(shellIn(career, `date_label "2024-13"`), "2024-13");
+  assert.equal(shellIn(career, `date_label "Spring 2024"`), "Spring 2024");
+  assert.equal(shellIn(career, `date_label "2024-01"`), "January 2024");
+  assert.equal(shellIn(career, `date_label "2024-12"`), "December 2024");
+  assert.equal(shellIn(career, `date_label "2024"`), "2024");
+  assert.equal(shellIn(career, `date_label "present"`), "Present");
+  assert.equal(shellIn(career, `date_label ""`), "Present");
+
+  const dir = mkdtempSync(join(tmpdir(), "career-dates-"));
+  careerEntry(
+    dir,
+    "education",
+    "fallback-dates",
+    "institution: Example College\nlocation: Richmond, VA\ndegree: BS\nstart: 2024-00\nend: 2024-13",
+  );
+  assert.equal(
+    shellIn(career, `career_section_records education "${dir}"`),
+    "disclosure\u001fBS - Example College\u001fRichmond, VA\u001f2024-00 – 2024-13\u001f\u001f\n",
+  );
+});
+
 test("career_check_field rejects unit separator and tab delimiters", () => {
   assert.throws(() =>
     shellIn(career, `career_check_field test.md note $'a\\037b'`),
