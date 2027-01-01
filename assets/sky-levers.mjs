@@ -15,8 +15,6 @@
 
 import { OFFSET_Y_LIMIT, SKY_DEFAULTS } from "./sky-core.mjs";
 
-const controller = globalThis.skyLevers;
-
 const sliders = [
   {
     key: "cell",
@@ -481,7 +479,7 @@ export function defaultsText(config) {
   return `// paste into SKY_DEFAULTS in assets/sky-config.mjs\n{\n${body}\n}`;
 }
 
-if (controller) {
+function mount(controller) {
   const { config } = controller;
   /** @type {HTMLCanvasElement | null} */
   const canvas = document.querySelector(".sky-canvas");
@@ -797,4 +795,16 @@ if (controller) {
   setOpen(true);
 
   setMode(config.mode);
+}
+
+if (globalThis.skyLevers) {
+  mount(globalThis.skyLevers);
+} else if (typeof document !== "undefined") {
+  document.addEventListener(
+    "skyleversready",
+    () => {
+      if (globalThis.skyLevers) mount(globalThis.skyLevers);
+    },
+    { once: true },
+  );
 }
