@@ -22,8 +22,6 @@ import {
   frameLayout,
   transitionMix,
 } from "./sky-core.mjs";
-import { createCpuRenderer } from "./sky-renderer.mjs";
-import { createWebglRenderer } from "./sky-webgl.mjs";
 
 // A visit gets its own sky, and its own birds. Both seeds are chosen once
 // per page load, so the field and the birds stay put across internal
@@ -48,25 +46,37 @@ const canvas = document.querySelector(".sky-canvas");
  * scene in one fragment pass; the CPU adapter stays canonical, backs a levers
  * build, and serves a reader who already prefers reduced motion at load.
  */
-function selectRenderer() {
+async function selectRenderer() {
   const prefersCpu =
     document.body.hasAttribute("data-sky-levers") ||
     (typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   if (!prefersCpu) {
-    const webgl = createWebglRenderer({ canvas, config });
-    if (webgl) return webgl;
+    try {
+      const { createWebglRenderer } = await import("./sky-webgl.mjs");
+      const webgl = createWebglRenderer({ canvas, config });
+      if (webgl) return webgl;
+    } catch {
+      // Fall back to the 2D canvas renderer if the GPU adapter cannot load.
+    }
   }
 
   const context =
     typeof canvas.getContext === "function"
       ? canvas.getContext("2d", { alpha: true })
       : null;
-  return context === null ? null : createCpuRenderer({ config, context });
+  if (context === null) return null;
+
+  try {
+    const { createCpuRenderer } = await import("./sky-renderer.mjs");
+    return createCpuRenderer({ config, context });
+  } catch {
+    return null;
+  }
 }
 
-const renderer = sky && canvas ? selectRenderer() : null;
+const renderer = sky && canvas ? await selectRenderer() : null;
 
 if (sky && canvas) {
   if (renderer === null) {
@@ -295,6 +305,7 @@ if (sky && canvas) {
         rebuildBirds,
         restart: start,
       };
+      document.dispatchEvent(new Event("skyleversready"));
     }
 
     resize();

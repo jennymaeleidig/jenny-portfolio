@@ -1124,12 +1124,13 @@ test("a project page asks the route table for its address and indexability", () 
 
 // The page head takes raw text and owns composition and escaping, so these
 // tests cross page_open rather than reading seven layouts' conventions.
-function pageHead(script) {
+function pageHead(script, env = {}) {
   return shellIn(shellModule, script, {
     SITE_ROOT: root,
     SITE_HOST: "https://example.com",
     DIST: join(tmpdir(), "page-head-dist"),
     IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+    ...env,
   });
 }
 
@@ -1173,5 +1174,47 @@ test("a page head escapes HTML metacharacters in canonical and og:url addresses"
     page.includes('data-canary="1'),
     false,
     "canonical and og:url must not allow attribute injection",
+  );
+});
+
+test("a page head emits modulepreload links under ASSET_BASE for the shared static modules only", () => {
+  const expected = [
+    "nav.js",
+    "sky-birds.mjs",
+    "sky-config.mjs",
+    "sky-core.mjs",
+    "sky-field.mjs",
+    "sky-stars.mjs",
+    "sky-tone.mjs",
+    "sky.js",
+    "theme-core.mjs",
+    "theme.js",
+    "wheel-core.mjs",
+  ];
+
+  const defaultPage = pageHead(`page_open "Home" home "Tagline" / true`);
+  const defaultHead = defaultPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const defaultPreloads = [
+    ...defaultHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...defaultPreloads].sort(), expected);
+
+  const customPage = pageHead(`page_open "Home" home "Tagline" / true`, {
+    ASSET_BASE: "/static",
+    SKY_LEVERS: "1",
+  });
+  const customHead = customPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const customPreloads = [
+    ...customHead.matchAll(
+      /<link rel="modulepreload" href="\/static\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...customPreloads].sort(), expected);
+  assert.doesNotMatch(
+    customHead,
+    /sky-levers\.mjs|sky-renderer\.mjs|sky-webgl\.mjs/,
+    "head never preloads lazy renderers or dev levers",
   );
 });
