@@ -644,16 +644,9 @@ test("shell_quote preserves quotes, tildes, backslashes, and ampersands across p
         mode === "on"
           ? "shopt -s patsub_replacement 2>/dev/null || true"
           : "shopt -u patsub_replacement 2>/dev/null || true";
-      const output = execFileSync(
-        "bash",
-        [
-          "-c",
-          `${toggle}\nsource "$1"\nvalue=$(shell_quote "$2")\neval "result=$value"\nprintf '%s' "$result"`,
-          "modules-test",
-          lib,
-          input,
-        ],
-        { cwd: root, encoding: "utf8" },
+      const output = shell(
+        `${toggle}\nvalue=$(shell_quote "$TEST_INPUT")\neval "result=$value"\nprintf '%s' "$result"`,
+        { TEST_INPUT: input },
       );
       assert.equal(
         output,
@@ -674,32 +667,18 @@ test("has_control_chars rejects ASCII control characters and accepts UTF-8 text"
     ["DEL", "a\x7fb"],
   ];
   for (const [label, value] of rejected) {
-    const output = execFileSync(
-      "bash",
-      [
-        "-c",
-        `source "$1"\nif has_control_chars "$2"; then echo yes; else echo no; fi`,
-        "modules-test",
-        lib,
-        value,
-      ],
-      { cwd: root, encoding: "utf8" },
+    const output = shell(
+      `if has_control_chars "$TEST_VALUE"; then echo yes; else echo no; fi`,
+      { TEST_VALUE: value },
     );
     assert.equal(output, "yes\n", `has_control_chars must reject ${label}`);
   }
 
   const accepted = ["", "Plain ASCII ~!@#$%^&*()_+", "C++ 🎮 — café · naïve"];
   for (const value of accepted) {
-    const output = execFileSync(
-      "bash",
-      [
-        "-c",
-        `source "$1"\nif has_control_chars "$2"; then echo yes; else echo no; fi`,
-        "modules-test",
-        lib,
-        value,
-      ],
-      { cwd: root, encoding: "utf8" },
+    const output = shell(
+      `if has_control_chars "$TEST_VALUE"; then echo yes; else echo no; fi`,
+      { TEST_VALUE: value },
     );
     assert.equal(
       output,
