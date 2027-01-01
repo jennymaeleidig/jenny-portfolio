@@ -6,7 +6,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -776,6 +778,154 @@ test("an unknown project field is an error, not an empty column", () => {
   );
   assert.throws(() =>
     shellIn(projects, "project_show alpha href", { META_DIR: dir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug nonsense", { META_DIR: dir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug links", { META_DIR: dir }),
+  );
+});
+
+test("project_records projects from the staged catalogue index and falls back to raw sidecars when missing or stale", () => {
+  const work = mkdtempSync(join(tmpdir(), "projects-staged-"));
+  const contentDir = join(work, "content");
+  const stagingDir = join(work, "staging");
+  const metaDir = join(work, "meta");
+  mkdirSync(contentDir);
+  mkdirSync(stagingDir);
+  mkdirSync(metaDir);
+
+  writeFileSync(
+    join(contentDir, "pinned-two.md"),
+    "---\nyear: 2020\nstatus: shipped\ncategory: games\norder: 2\n---\n\n# Pinned Two\n\nSecond pinned project.\n",
+  );
+  writeFileSync(
+    join(contentDir, "pinned-one.md"),
+    "---\nyear: 2019\nstatus: shipped\ncategory: software\norder: 1\n---\n\n# Pinned One\n\nFirst pinned project.\n",
+  );
+  writeFileSync(
+    join(contentDir, "zeta-2026.md"),
+    "---\nyear: 2026\nstatus: shipped\ncategory: software\nfeatured: true\n---\n\n# Zeta\n\nNewest software.\n",
+  );
+  writeFileSync(
+    join(contentDir, "essay-2026.md"),
+    "---\nyear: 2026\nstatus: shipped\ncategory: articles\npublication: https://example.com/essay\n---\n\n# Essay\n\nAn external article.\n",
+  );
+  writeFileSync(
+    join(contentDir, "older-2024.md"),
+    "---\nyear: 2024\nstatus: shipped\ncategory: games\n---\n\n# Older\n\nOlder game.\n",
+  );
+
+  execFileSync(
+    join(root, "scripts", "stage.sh"),
+    [contentDir, stagingDir, metaDir, root],
+    { cwd: root, encoding: "utf8" },
+  );
+
+  const indexPath = join(metaDir, ".catalogue.usv");
+  assert.equal(
+    existsSync(indexPath),
+    true,
+    "stage.sh must write .catalogue.usv",
+  );
+  assert.equal(
+    readFileSync(indexPath, "utf8").includes("/projects/"),
+    false,
+    "the staged catalogue index must not store route addresses",
+  );
+
+  const expected =
+    [
+      "2019\u001fpinned-one\u001ftrue\u001f1\u001fsoftware\u001f",
+      "2020\u001fpinned-two\u001ftrue\u001f2\u001fgames\u001f",
+      "2026\u001fessay-2026\u001ffalse\u001f\u001farticles\u001fhttps://example.com/essay",
+      "2026\u001fzeta-2026\u001ftrue\u001f\u001fsoftware\u001f",
+      "2024\u001folder-2024\u001ftrue\u001f\u001fgames\u001f",
+    ].join("\n") + "\n";
+
+  // Fast path: staged index projection in arbitrary caller order.
+  assert.equal(
+    shellIn(
+      projects,
+      "project_records year slug publishable order category publication",
+      { META_DIR: metaDir },
+    ),
+    expected,
+  );
+
+  // Unknown field validation must still fail when the staged index is present.
+  assert.throws(() =>
+    shellIn(projects, "project_records slug nonsense", { META_DIR: metaDir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug tags", { META_DIR: metaDir }),
+  );
+
+  // Stale index fallback: a sidecar newer than .catalogue.usv bypasses the index.
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(indexPath, past, past);
+  projectSidecar(metaDir, "fresh-top", {
+    META_YEAR: "2018",
+    META_ORDER: "0",
+    META_CATEGORY: "hardware",
+  });
+  const staleRows = shellIn(projects, "project_records slug order category", {
+    META_DIR: metaDir,
+  });
+  assert.equal(
+    staleRows.split("\n")[0],
+    "fresh-top\u001f0\u001fhardware",
+    "a sidecar newer than .catalogue.usv must trigger the fallback scan",
+  );
+
+  // Missing index fallback: deleting .catalogue.usv and the extra sidecar matches staged order.
+  rmSync(indexPath);
+  rmSync(join(metaDir, "fresh-top.sh"));
+  assert.equal(
+    shellIn(
+      projects,
+      "project_records year slug publishable order category publication",
+      { META_DIR: metaDir },
+    ),
+    expected,
+  );
+});
+
+test("project_row_records filters by --category without altering href resolution", () => {
+  const dir = projectDir();
+  projectSidecar(dir, "article", {
+    META_CATEGORY: "articles",
+    META_PUBLICATION: "'https://example.com/article'",
+  });
+  projectSidecar(dir, "tool", { META_CATEGORY: "software" });
+  projectSidecar(dir, "game", { META_CATEGORY: "games" });
+  const dist = mkdtempSync(join(tmpdir(), "routes-category-"));
+
+  assert.equal(
+    shellIn(
+      routes,
+      "project_row_records --category software href slug category",
+      {
+        META_DIR: dir,
+        DIST: dist,
+      },
+    ),
+    "/projects/tool/\u001ftool\u001fsoftware\n",
+  );
+  assert.equal(
+    shellIn(routes, "project_row_records --category articles href slug", {
+      META_DIR: dir,
+      DIST: dist,
+    }),
+    "https://example.com/article\u001farticle\n",
+  );
+  assert.equal(
+    shellIn(routes, 'project_row_records --category "" slug', {
+      META_DIR: dir,
+      DIST: dist,
+    }),
+    "article\ngame\ntool\n",
   );
 });
 
