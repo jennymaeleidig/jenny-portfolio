@@ -20,6 +20,8 @@
  * @param {typeof globalThis.Element} [deps.Element]
  * @param {typeof globalThis.setTimeout} [deps.setTimeout]
  * @param {typeof globalThis.clearTimeout} [deps.clearTimeout]
+ * @param {typeof globalThis.requestAnimationFrame} [deps.requestAnimationFrame]
+ * @param {typeof globalThis.cancelAnimationFrame} [deps.cancelAnimationFrame]
  */
 export function createNavController({
   document,
@@ -39,8 +41,15 @@ export function createNavController({
   clearTimeout = typeof window.clearTimeout === "function"
     ? window.clearTimeout.bind(window)
     : globalThis.clearTimeout,
+  requestAnimationFrame = typeof window.requestAnimationFrame === "function"
+    ? window.requestAnimationFrame.bind(window)
+    : globalThis.requestAnimationFrame,
+  cancelAnimationFrame = typeof window.cancelAnimationFrame === "function"
+    ? window.cancelAnimationFrame.bind(window)
+    : globalThis.cancelAnimationFrame,
 }) {
   const sheet = document.querySelector("main");
+  const announcer = document.getElementById("route-announcer");
   const viewTransitions = typeof document.startViewTransition === "function";
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -84,10 +93,26 @@ export function createNavController({
     return true;
   }
 
+  let announceFrame = 0;
+
+  /** @param {string} text */
+  function announceRoute(text) {
+    if (!announcer || !text) return;
+    cancelAnimationFrame(announceFrame);
+    announcer.textContent = "";
+    announceFrame = requestAnimationFrame(() => {
+      announcer.textContent = text;
+    });
+  }
+
   function focusMain() {
     if (!sheet) return;
-    sheet.setAttribute("tabindex", "-1");
-    sheet.focus({ preventScroll: true });
+    const heading = /** @type {HTMLElement | null} */ (
+      sheet.querySelector("h1")
+    );
+    const target = heading ?? sheet;
+    target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
   }
 
   function rememberScroll() {
@@ -139,6 +164,11 @@ export function createNavController({
       } else {
         swap();
       }
+
+      const heading = sheet.querySelector("h1");
+      const announcement =
+        heading?.textContent?.trim() || nextDocument.title.trim();
+      announceRoute(announcement);
 
       window.scrollTo(0, scrollY);
     } catch (error) {
@@ -212,6 +242,7 @@ export function createNavController({
 
   function destroy() {
     clearTimeout(scrollTimer);
+    cancelAnimationFrame(announceFrame);
     controller?.abort();
     controller = null;
     window.removeEventListener("scroll", onScroll);

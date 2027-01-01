@@ -227,7 +227,7 @@ export function createSkyController({
     });
   }
 
-  function resize() {
+  function resize({ force = false } = {}) {
     if (!renderer) return;
     const previousCellPx = cellPx;
     const layout = frameLayout({
@@ -236,6 +236,15 @@ export function createSkyController({
       dpr: window.devicePixelRatio || 1,
       cell: config.cell,
     });
+    if (
+      !force &&
+      scene &&
+      layout.cols === scene.field.cols &&
+      layout.rows === scene.field.rows &&
+      layout.cellPx === cellPx
+    ) {
+      return;
+    }
     cellPx = layout.cellPx;
 
     // The canvas gets an explicit CSS size that is an exact multiple of the
@@ -257,6 +266,7 @@ export function createSkyController({
       cols: layout.cols,
       rows: layout.rows,
       cellPx,
+      pannable: document.body.hasAttribute("data-sky-levers"),
     });
     if (!applyScene(scene)) return;
     draw();
@@ -307,7 +317,7 @@ export function createSkyController({
     stop();
   };
   const onContextRestored = () => {
-    resize();
+    resize({ force: true });
     start();
   };
   canvas.addEventListener("webglcontextlost", onContextLost);
@@ -400,7 +410,7 @@ export function createSkyController({
     globalTarget.skyLevers = {
       config,
       redraw: draw,
-      rebuild: resize,
+      rebuild: () => resize({ force: true }),
       rebuildBirds,
       restart: start,
     };

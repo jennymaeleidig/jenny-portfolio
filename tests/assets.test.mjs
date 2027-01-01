@@ -288,6 +288,68 @@ test("rebuildBirds updates only birdLayer without rebuilding field or starLayer"
   assert.equal(renders.length, rendersBefore + 1, "sky redraws after rebuild");
 });
 
+test("resize skips unchanged layouts, forces rebuild on restore/levers, and passes pannable", () => {
+  const prodOptions = [];
+  const prod = setupSky({
+    levers: false,
+    createScene: (opts) => {
+      prodOptions.push(opts);
+      return {
+        field: { cols: opts.cols, rows: opts.rows },
+        starLayer: {},
+        birdLayer: {},
+        offsetY: 0,
+      };
+    },
+  });
+
+  assert.equal(prodOptions.length, 1);
+  assert.equal(prodOptions[0].pannable, false);
+
+  // Calling resize with unchanged dimensions is a no-op.
+  prod.controller.resize();
+  assert.equal(
+    prodOptions.length,
+    1,
+    "unchanged layout does not rebuild the scene",
+  );
+
+  // webglcontextrestored forces a rebuild even when dimensions are unchanged.
+  prod.canvas.dispatchEvent(new FakeEvent("webglcontextrestored"));
+  assert.equal(
+    prodOptions.length,
+    2,
+    "webglcontextrestored forces a scene rebuild",
+  );
+  prod.controller.destroy();
+
+  const devOptions = [];
+  const dev = setupSky({
+    levers: true,
+    createScene: (opts) => {
+      devOptions.push(opts);
+      return {
+        field: { cols: opts.cols, rows: opts.rows },
+        starLayer: {},
+        birdLayer: {},
+        offsetY: 0,
+      };
+    },
+  });
+
+  assert.equal(devOptions.length, 1);
+  assert.equal(devOptions[0].pannable, true);
+
+  // skyLevers.rebuild forces a rebuild even when dimensions are unchanged.
+  dev.globalTarget.skyLevers.rebuild();
+  assert.equal(
+    devOptions.length,
+    2,
+    "skyLevers.rebuild forces a scene rebuild",
+  );
+  dev.controller.destroy();
+});
+
 test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--fallback", () => {
   // 1. Throwing createWebglRenderer falls back to 2D CPU renderer when available.
   const cpuFallback = setupSky({
@@ -429,7 +491,9 @@ test("the sheet insets its content from its own border", () => {
     /\.sheet\s*\{[^}]*padding:\s*var\(--sheet-pad-y\) var\(--sheet-pad-x\)/s,
   );
   assert.match(siteCss, /\.sheet\s*\{[^}]*--sheet-pad-x:\s*3ch/s);
-  const print = siteCss.slice(siteCss.indexOf("@media print"));
+  const printIndex = siteCss.indexOf("@media print");
+  assert.ok(printIndex >= 0, "site.css defines a @media print block");
+  const print = siteCss.slice(printIndex);
   assert.match(
     print,
     /:root,\s*\n\s*:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*light/s,

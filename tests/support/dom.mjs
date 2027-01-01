@@ -121,6 +121,7 @@ export class FakeElement extends FakeEventTarget {
     this.parentNode = null;
     /** @type {FakeElement[]} */
     this.childNodes = [];
+    this.id = options.id ?? "";
     this.textContent = options.textContent ?? "";
     this.href = options.href ?? "";
     this.target = options.target ?? "";
@@ -140,6 +141,9 @@ export class FakeElement extends FakeEventTarget {
     };
     this._getContext = options.getContext ?? null;
 
+    if (options.id) {
+      this.setAttribute("id", options.id);
+    }
     if (options.className) {
       this.className = options.className;
     }
@@ -164,6 +168,7 @@ export class FakeElement extends FakeEventTarget {
   setAttribute(name, value) {
     const str = String(value);
     this.attributes.set(name, str);
+    if (name === "id") this.id = str;
     if (name === "class") this.className = str;
     if (name === "href") this.href = str;
     if (name === "open") this.open = true;
@@ -232,6 +237,9 @@ export class FakeElement extends FakeEventTarget {
         this.tagName === "A" &&
         (this.hasAttribute("href") || Boolean(this.href))
       );
+    }
+    if (trimmed.startsWith("#")) {
+      return this.id === trimmed.slice(1);
     }
     if (trimmed.startsWith(".")) {
       return this.classList.contains(trimmed.slice(1));
@@ -316,6 +324,10 @@ export class FakeDocument extends FakeEventTarget {
 
   createElement(tagName) {
     return new FakeElement(tagName);
+  }
+
+  getElementById(id) {
+    return this.querySelector(`#${id}`);
   }
 
   querySelector(selector) {

@@ -123,7 +123,8 @@ function setupNav({
   header.append(new FakeElement("a", { href: "/", textContent: "Home" }));
   const main = new FakeElement("main");
   main.append(new FakeElement("p", { textContent: "Initial" }));
-  env.document.body.append(header, main);
+  const announcer = new FakeElement("div", { id: "route-announcer" });
+  env.document.body.append(header, main, announcer);
   env.document.title = "Home";
 
   const fetchCalls = [];
@@ -157,9 +158,18 @@ function setupNav({
         );
         doc.body.append(nextHeader);
       }
-      if (parsed.mainText !== undefined) {
+      if (parsed.mainText !== undefined || parsed.heading !== undefined) {
         const nextMain = new FakeElement("main");
-        nextMain.append(new FakeElement("p", { textContent: parsed.mainText }));
+        if (parsed.heading !== undefined) {
+          nextMain.append(
+            new FakeElement("h1", { textContent: parsed.heading }),
+          );
+        }
+        if (parsed.mainText !== undefined) {
+          nextMain.append(
+            new FakeElement("p", { textContent: parsed.mainText }),
+          );
+        }
         doc.body.append(nextMain);
       }
       return doc;
@@ -177,9 +187,11 @@ function setupNav({
     Element: env.Element,
     setTimeout: env.window.setTimeout,
     clearTimeout: env.window.clearTimeout,
+    requestAnimationFrame: env.window.requestAnimationFrame,
+    cancelAnimationFrame: env.window.cancelAnimationFrame,
   });
 
-  return { env, header, main, fetchCalls, controller };
+  return { env, header, main, announcer, fetchCalls, controller };
 }
 
 test("client-side navigation is a progressive enhancement", async () => {
@@ -342,6 +354,89 @@ test("same-page hash links keep browser navigation while identical URLs are no-o
     "clicking the identical URL and hash is a no-op",
   );
   assert.equal(fetchCalls.length, 0);
+});
+
+test("every page carries a persistent route announcer outside main", () => {
+  for (const file of htmlFiles) {
+    const html = readFileSync(file, "utf8");
+    const rel = relative(root, file);
+    const mainClose = html.indexOf("</main>");
+    const announcerMatch = html.match(
+      /<div\s+id="route-announcer"\s+class="sr-only"\s+role="status"\s+aria-live="polite"\s+aria-atomic="true"><\/div>/,
+    );
+
+    assert.ok(announcerMatch, `${rel} includes #route-announcer`);
+    assert.ok(
+      mainClose !== -1 && announcerMatch.index > mainClose,
+      `${rel} places #route-announcer outside <main>`,
+    );
+  }
+});
+
+test("navigation announces route changes and moves focus to the destination heading", async () => {
+  const { env, main, announcer, controller } = setupNav({
+    pages: {
+      "/about/": {
+        title: "About — Site",
+        heading: "About Jenny",
+        mainText: "About body",
+      },
+      "/now/": {
+        title: "Now — Site",
+        mainText: "No heading here",
+      },
+    },
+  });
+
+  announcer.textContent = "Stale";
+  await controller.navigate("https://example.com/about/");
+
+  // Focus lands on the swapped-in h1, not on <main>.
+  const heading = main.querySelector("h1");
+  assert.ok(heading, "swapped-in page carries an h1");
+  assert.equal(heading.getAttribute("tabindex"), "-1");
+  assert.deepEqual(heading.focusCalls, [{ preventScroll: true }]);
+  assert.deepEqual(main.focusCalls, []);
+
+  // The route announcer clears synchronously and publishes on the next frame.
+  assert.equal(announcer.textContent, "");
+  assert.equal(env.pendingAnimationFrames(), 1);
+  env.flushAnimationFrame();
+  assert.equal(announcer.textContent, "About Jenny");
+
+  // Without an h1, focus falls back to <main> and the title is announced.
+  await controller.navigate("https://example.com/now/");
+  assert.equal(main.getAttribute("tabindex"), "-1");
+  assert.deepEqual(main.focusCalls, [{ preventScroll: true }]);
+  assert.equal(announcer.textContent, "");
+  env.flushAnimationFrame();
+  assert.equal(announcer.textContent, "Now — Site");
+
+  // Rapid consecutive navigations cancel any pending announcement frame.
+  await controller.navigate("https://example.com/about/");
+  assert.equal(env.pendingAnimationFrames(), 1);
+  await controller.navigate("https://example.com/now/");
+  assert.equal(env.pendingAnimationFrames(), 1);
+  env.flushAnimationFrame();
+  assert.equal(announcer.textContent, "Now — Site");
+
+  controller.destroy();
+
+  assert.match(
+    siteCss,
+    /\.sr-only\s*\{[^}]*margin:\s*0;/s,
+    "site.css defines .sr-only with margin: 0",
+  );
+  assert.match(
+    siteCss,
+    /main\[tabindex="-1"\]:focus,\s*\nmain h1\[tabindex="-1"\]:focus\s*\{[^}]*outline:\s*none;/s,
+    "site.css suppresses focus outline on programmatic main and h1 focus",
+  );
+  assert.match(
+    siteCss,
+    /:focus-visible\s*\{[^}]*outline:/s,
+    "site.css keeps :focus-visible intact for interactive controls",
+  );
 });
 
 test("visited links carry no treatment of their own", () => {
