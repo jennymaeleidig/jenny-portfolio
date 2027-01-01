@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # The shared HTML shell. Sourced by the page layouts.
 
-asset_base=${ASSET_BASE:-/assets}
-stylesheet=${STYLESHEET:-$asset_base/site.css}
 # The boot script and assets/theme-core.mjs carry the same two values.
 theme_storage_key=theme
 theme_dark=dark
@@ -75,7 +73,7 @@ shell_head() {
   local share_width=720
   local share_height=450
   local share_alt="A pixelated cloud bank drifting across a blue sky."
-  local image="$site$asset_base/sky-poster.png"
+  local image="$site/assets/sky-poster.png"
   local canonical=""
 
   # The 404 answers a URL that has no page, so it claims no address of its own
@@ -132,10 +130,21 @@ EOF
     <meta name="twitter:description" content="$description">
     <meta name="twitter:image" content="$image">
     <meta name="twitter:image:alt" content="$share_alt">
-    <link rel="icon" href="$asset_base/favicon.png" type="image/png">
-    <link rel="preload" href="$asset_base/fonts/CommitMonoV143-VF.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="$asset_base/reset.css">
-    <link rel="stylesheet" href="$stylesheet">
+    <link rel="icon" href="/assets/favicon.png" type="image/png">
+    <link rel="preload" href="/assets/fonts/CommitMonoV143-VF.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/assets/reset.css">
+    <link rel="stylesheet" href="/assets/site.css">
+    <link rel="modulepreload" href="/assets/sky.js">
+    <link rel="modulepreload" href="/assets/theme.js">
+    <link rel="modulepreload" href="/assets/nav.js">
+    <link rel="modulepreload" href="/assets/sky-core.mjs">
+    <link rel="modulepreload" href="/assets/theme-core.mjs">
+    <link rel="modulepreload" href="/assets/wheel-core.mjs">
+    <link rel="modulepreload" href="/assets/sky-config.mjs">
+    <link rel="modulepreload" href="/assets/sky-field.mjs">
+    <link rel="modulepreload" href="/assets/sky-birds.mjs">
+    <link rel="modulepreload" href="/assets/sky-stars.mjs">
+    <link rel="modulepreload" href="/assets/sky-tone.mjs">
   </head>
   <body$(sky_levers_attr)>
 EOF
@@ -216,7 +225,7 @@ page_open() {
   shell_head "$title" "$description" "$route" "$indexable"
   cat <<EOF
     <div class="sky" aria-hidden="true">
-      <noscript><img class="sky-poster" src="$asset_base/sky-poster.svg" alt="" width="1440" height="900"></noscript>
+      <noscript><img class="sky-poster" src="/assets/sky-poster.svg" alt="" width="1440" height="900"></noscript>
       <canvas class="sky-canvas"></canvas>
     </div>
 EOF

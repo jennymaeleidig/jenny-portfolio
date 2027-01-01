@@ -98,6 +98,95 @@ test("the sky's levers are development-only, never emitted", () => {
   );
 });
 
+function staticLocalImports(file) {
+  const source = readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+  const specifiers = new Set();
+  for (const match of source.matchAll(
+    /(?:^|\n)\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["'](\.\/[^"']+)["']/g,
+  )) {
+    specifiers.add(match[1].slice(2));
+  }
+  return [...specifiers];
+}
+
+function entryModuleGraph(entries) {
+  const seen = new Set();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const mod = queue.shift();
+    if (seen.has(mod)) continue;
+    seen.add(mod);
+    for (const dep of staticLocalImports(join(root, "assets", mod))) {
+      if (!seen.has(dep)) queue.push(dep);
+    }
+  }
+  return [...seen].sort();
+}
+
+test("every page preloads the shared static module graph and lazy-loads sky renderers", () => {
+  const skySource = readFileSync(join(root, "assets", "sky.js"), "utf8");
+  const skyStaticImports = staticLocalImports(join(root, "assets", "sky.js"));
+  assert.equal(
+    skyStaticImports.includes("sky-renderer.mjs"),
+    false,
+    "sky.js does not statically import sky-renderer.mjs",
+  );
+  assert.equal(
+    skyStaticImports.includes("sky-webgl.mjs"),
+    false,
+    "sky.js does not statically import sky-webgl.mjs",
+  );
+  assert.match(
+    skySource,
+    /import\("\.\/sky-webgl\.mjs"\)/,
+    "sky.js dynamically imports the WebGL renderer",
+  );
+  assert.match(
+    skySource,
+    /import\("\.\/sky-renderer\.mjs"\)/,
+    "sky.js dynamically imports the CPU renderer",
+  );
+
+  const expectedGraph = entryModuleGraph(["sky.js", "theme.js", "nav.js"]);
+  for (const lazy of ["sky-renderer.mjs", "sky-webgl.mjs", "sky-levers.mjs"]) {
+    assert.equal(
+      expectedGraph.includes(lazy),
+      false,
+      `${lazy} is excluded from the static entry module graph`,
+    );
+  }
+
+  for (const mod of expectedGraph) {
+    assert.equal(
+      statSync(join(output, "assets", mod)).isFile(),
+      true,
+      `preloaded module ${mod} is emitted`,
+    );
+  }
+
+  assert.ok(htmlFiles.length > 0, "the build emits non-redirect HTML pages");
+  for (const file of htmlFiles) {
+    const html = readFileSync(file, "utf8");
+    const head = html.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+    const preloads = [
+      ...head.matchAll(/<link rel="modulepreload" href="\/assets\/([^"]+)">/g),
+    ].map((match) => match[1]);
+
+    assert.equal(
+      preloads.length,
+      new Set(preloads).size,
+      `${relative(root, file)} has no duplicate modulepreload links`,
+    );
+    assert.deepEqual(
+      [...preloads].sort(),
+      expectedGraph,
+      `${relative(root, file)} preloads the exact static entry module graph`,
+    );
+  }
+});
+
 test("a SKY_LEVERS=1 build carries the levers on every page", () => {
   const dist = mkdtempSync(join(tmpdir(), "portfolio-levers-"));
   build(dist, { SKY_LEVERS: "1" });
@@ -269,7 +358,9 @@ test("the sheet insets its content from its own border", () => {
     /\.sheet\s*\{[^}]*padding:\s*var\(--sheet-pad-y\) var\(--sheet-pad-x\)/s,
   );
   assert.match(siteCss, /\.sheet\s*\{[^}]*--sheet-pad-x:\s*3ch/s);
-  const print = siteCss.slice(siteCss.indexOf("@media print"));
+  const printIndex = siteCss.indexOf("@media print");
+  assert.ok(printIndex >= 0, "site.css defines a @media print block");
+  const print = siteCss.slice(printIndex);
   assert.match(
     print,
     /:root,\s*\n\s*:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*light/s,

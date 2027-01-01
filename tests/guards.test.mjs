@@ -16,13 +16,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
   FIXTURE_ENV,
   build,
   buildFixture,
   buildScript,
   root,
+  walk,
   writeProject,
 } from "./support/site.mjs";
 
@@ -70,6 +71,35 @@ colour: blue
         error
       );
       return /typo\.md/.test(String(failure.stderr ?? failure.message));
+    },
+  );
+});
+
+test("the build fails, naming the file, on a non-scalar career field", () => {
+  const career = mkdtempSync(join(tmpdir(), "portfolio-career-list-"));
+  mkdirSync(join(career, "experience"), { recursive: true });
+  writeFileSync(
+    join(career, "experience", "non-scalar.md"),
+    `---
+employer: Captech
+location: Richmond, VA
+title: Engineer
+start: 2020
+end: 2021
+tags:
+  - bash
+---
+`,
+  );
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-career-list-dist-"));
+
+  assert.throws(
+    () => build(dist, { CAREER_DIR: career }),
+    (error) => {
+      const failure = /** @type {{ stderr?: string, message?: string }} */ (
+        error
+      );
+      return /non-scalar\.md/.test(String(failure.stderr ?? failure.message));
     },
   );
 });
@@ -1111,4 +1141,94 @@ route_records() {
   assert.match(emptyRoutesResult.stderr, /no routes were emitted/);
   assert.equal(existsSync(join(emptyRoutesDist, "sitemap.xml")), false);
   assert.equal(existsSync(join(emptyRoutesDist, "robots.txt")), false);
+});
+
+test("parallel layout rendering emits byte-identical HTML to POST_BUILD_JOBS=1", () => {
+  const serialDist = mkdtempSync(join(tmpdir(), "portfolio-serial-dist-"));
+  const parallelDist = mkdtempSync(join(tmpdir(), "portfolio-parallel-dist-"));
+
+  build(serialDist, { POST_BUILD_JOBS: "1" });
+  build(parallelDist);
+
+  const serialHtml = walk(serialDist)
+    .filter((file) => file.endsWith(".html"))
+    .map((file) => relative(serialDist, file))
+    .sort();
+  const parallelHtml = walk(parallelDist)
+    .filter((file) => file.endsWith(".html"))
+    .map((file) => relative(parallelDist, file))
+    .sort();
+
+  assert.deepEqual(parallelHtml, serialHtml);
+  for (const rel of serialHtml) {
+    assert.deepEqual(
+      readFileSync(join(parallelDist, rel)),
+      readFileSync(join(serialDist, rel)),
+      `${rel} must be byte-identical between POST_BUILD_JOBS=1 and parallel builds`,
+    );
+  }
+  assert.deepEqual(
+    readFileSync(join(parallelDist, "sitemap.xml")),
+    readFileSync(join(serialDist, "sitemap.xml")),
+  );
+});
+
+test("a failing layout under parallel execution still exits non-zero and names the file", () => {
+  const career = mkdtempSync(join(tmpdir(), "portfolio-parallel-career-typo-"));
+  mkdirSync(join(career, "experience"), { recursive: true });
+  writeFileSync(
+    join(career, "experience", "parallel-typo.md"),
+    `---
+employer: Captech
+location: Richmond, VA
+title: Engineer
+start: 2020
+end: 2021
+colour: blue
+---
+`,
+  );
+  const dist = mkdtempSync(
+    join(tmpdir(), "portfolio-parallel-career-typo-dist-"),
+  );
+
+  const result = spawnSync(buildScript, [dist], {
+    cwd: root,
+    env: {
+      ...process.env,
+      ...FIXTURE_ENV,
+      CAREER_DIR: career,
+      POST_BUILD_JOBS: "4",
+    },
+    encoding: "utf8",
+  });
+
+  assert.notEqual(
+    result.status,
+    0,
+    "the build must fail when a layout fails in parallel mode",
+  );
+  assert.match(result.stderr, /parallel-typo\.md/);
+});
+
+test("the build rejects invalid or zero POST_BUILD_JOBS values", () => {
+  for (const invalid of ["0", "-1", "abc"]) {
+    const dist = mkdtempSync(join(tmpdir(), "portfolio-invalid-jobs-dist-"));
+    const result = spawnSync(buildScript, [dist], {
+      cwd: root,
+      env: {
+        ...process.env,
+        ...FIXTURE_ENV,
+        POST_BUILD_JOBS: invalid,
+      },
+      encoding: "utf8",
+    });
+
+    assert.notEqual(
+      result.status,
+      0,
+      `the build must reject POST_BUILD_JOBS=${JSON.stringify(invalid)}`,
+    );
+    assert.match(result.stderr, /POST_BUILD_JOBS/);
+  }
 });

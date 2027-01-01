@@ -30,12 +30,31 @@ import {
   transitionMix,
   updateStarGains,
 } from "../assets/sky-core.mjs";
-import { build as buildField } from "../assets/sky-field.mjs";
-import { build as buildBirdLayer } from "../assets/sky-birds.mjs";
+import {
+  EVOLVE_DRIFT_X,
+  SKY_BIAS_SCALE,
+  WARP_CELLS_MAX,
+  WARP_ROW_FREQUENCY,
+  WARP_SPEED_MAX,
+  build as buildField,
+  wrap,
+} from "../assets/sky-field.mjs";
+import {
+  birdKinematics,
+  build as buildBirdLayer,
+} from "../assets/sky-birds.mjs";
 import { defaultsText } from "../assets/sky-levers.mjs";
 import { build as buildStar } from "../assets/sky-stars.mjs";
 import { createCpuRenderer } from "../assets/sky-renderer.mjs";
-import { TURN_MS } from "../assets/wheel-core.mjs";
+import {
+  clamp01 as skyClamp01,
+  smoothstep as skySmoothstep,
+} from "../assets/sky-tone.mjs";
+import {
+  TURN_MS,
+  clamp01 as wheelClamp01,
+  smoothstep as wheelSmoothstep,
+} from "../assets/wheel-core.mjs";
 
 function rawToneIndex(value, bandThresholds, dither, bayer) {
   let q = 0;
@@ -227,6 +246,127 @@ test("sampling the stored field wraps at the period", () => {
     sampleField(field, -1, 4),
     sampleField(field, field.width - 1, 4),
   );
+});
+
+test("buildField matches direct fbm evaluation bit-for-bit", () => {
+  const cases = [
+    {
+      name: "small grid without margin",
+      cols: 24,
+      rows: 12,
+      cellPx: 2,
+      scale: 150,
+      seed: 12,
+      margin: 0,
+    },
+    {
+      name: "margin with negative vy and default config",
+      cols: 60,
+      rows: 40,
+      cellPx: 2,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 35,
+    },
+    {
+      name: "tiny scale forcing multi-row lattice jumps",
+      cols: 32,
+      rows: 20,
+      cellPx: 4,
+      scale: 3,
+      evolveScale: 5,
+      seed: 97,
+      margin: 10,
+    },
+    {
+      name: "larger rectangular grid with alternate seed",
+      cols: 120,
+      rows: 80,
+      cellPx: 2,
+      scale: 210,
+      evolveScale: 380,
+      seed: 421,
+      margin: 18,
+    },
+    {
+      name: "baked originY and extraRows without margin",
+      cols: 48,
+      rows: 32,
+      cellPx: 2.5,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 0,
+      originY: -88,
+      extraRows: 1,
+    },
+  ];
+
+  for (const spec of cases) {
+    const field = buildField(spec);
+    const {
+      width,
+      height,
+      rows,
+      margin,
+      originY,
+      periodX,
+      evolvePeriod,
+      evolvePeriodY,
+      cellPx,
+      scale,
+      seed,
+    } = field;
+
+    const stepX = periodX / width;
+    const stepY = cellPx / scale;
+    const expectedData = new Float32Array(width * height);
+    for (let y = 0; y < height; y += 1) {
+      const row = y * width;
+      const vy = (y + originY - margin) * stepY;
+      for (let x = 0; x < width; x += 1) {
+        expectedData[row + x] = fbm(x * stepX, vy, seed, periodX);
+      }
+    }
+
+    assert.deepEqual(
+      new Uint32Array(field.data.buffer),
+      new Uint32Array(expectedData.buffer),
+      `${spec.name}: data buffer must be bit-identical to direct fbm`,
+    );
+
+    const evolveStepX = evolvePeriod / width;
+    const evolveStepY = evolvePeriodY / rows;
+    const expectedEvolve = new Float32Array(width * rows);
+    let expectedMean = 0;
+    for (let y = 0; y < rows; y += 1) {
+      const row = y * width;
+      const vy = y * evolveStepY;
+      for (let x = 0; x < width; x += 1) {
+        const value = fbm(
+          x * evolveStepX,
+          vy,
+          seed + 7919,
+          evolvePeriod,
+          2,
+          evolvePeriodY,
+        );
+        expectedEvolve[row + x] = value;
+        expectedMean += value;
+      }
+    }
+    expectedMean /= width * rows;
+    for (let i = 0; i < expectedEvolve.length; i += 1) {
+      expectedEvolve[i] -= expectedMean;
+    }
+
+    assert.deepEqual(
+      new Uint32Array(field.evolve.buffer),
+      new Uint32Array(expectedEvolve.buffer),
+      `${spec.name}: evolve buffer must be bit-identical to direct fbm`,
+    );
+  }
 });
 
 test("the quantiser only ever emits indices into the ramp", () => {
@@ -1278,6 +1418,128 @@ function inkBlocks(pixels, cols, rows) {
   return found;
 }
 
+test("birdKinematics computes drift wrapping, flap easing, inversion, quantisation, lift, snapping and droop", () => {
+  const baseBird = {
+    wing: 10,
+    speed: 25,
+    row: 40,
+    phase: 0,
+    flapVariance: 1,
+    span: 160,
+    offset: 12.25,
+  };
+  const baseLayer = {
+    flap: 60, // 1 Hz
+    flapEase: 1,
+    invert: 0,
+    flapSteps: 4,
+    lift: 20,
+    droopMax: 0.1,
+    droopMin: 0.9,
+  };
+  const cols = 100;
+
+  // Drift and wrapping at span (time = 0 vs time = span / speed).
+  const atStart = birdKinematics(baseBird, baseLayer, cols, 0, false);
+  assert.equal(atStart.x, cols + 2 * baseBird.wing - 12.25);
+  assert.equal(atStart.stepIndex, 2); // sin(0) = 0 -> flap = 0.5 -> step 2/4
+  assert.equal(atStart.y, 40 - (20 / 100) * 10 * 0.5);
+  assert.equal(atStart.droop, 0.1 + (0.9 - 0.1) * 0.5);
+
+  const afterWrap = birdKinematics(
+    baseBird,
+    baseLayer,
+    cols,
+    baseBird.span / baseBird.speed,
+    false,
+  );
+  assert.ok(
+    Math.abs(afterWrap.x - atStart.x) < 1e-12,
+    "drift wraps cleanly after one full span",
+  );
+
+  // Beat phase peak (t = 0.25 at 1 Hz -> sin(pi/2) = 1) and trough (t = 0.75 -> sin(3pi/2) = -1).
+  const peak = birdKinematics(baseBird, baseLayer, cols, 0.25, false);
+  assert.equal(peak.stepIndex, 4);
+  assert.equal(peak.y, 40 - (20 / 100) * 10 * 1);
+  assert.equal(peak.droop, 0.9);
+
+  const trough = birdKinematics(baseBird, baseLayer, cols, 0.75, false);
+  assert.equal(trough.stepIndex, 0);
+  assert.equal(trough.y, 40);
+  assert.equal(trough.droop, 0.1);
+
+  // Flap easing bends intermediate values before quantisation.
+  const eased = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapEase: 2 },
+    cols,
+    0,
+    false,
+  );
+  // sin(0) -> 0.5, 0.5^2 = 0.25 -> stepIndex = round(0.25 * 4) = 1
+  assert.equal(eased.stepIndex, 1);
+  assert.equal(eased.y, 40 - (20 / 100) * 10 * 0.25);
+  assert.equal(eased.droop, 0.1 + (0.9 - 0.1) * 0.25);
+
+  // Inversion flips the eased flap around 1 before quantisation.
+  const inverted = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapEase: 2, invert: 1 },
+    cols,
+    0,
+    false,
+  );
+  // 1 - 0.25 = 0.75 -> stepIndex = 3
+  assert.equal(inverted.stepIndex, 3);
+  assert.equal(inverted.y, 40 - (20 / 100) * 10 * 0.75);
+  assert.equal(inverted.droop, 0.1 + (0.9 - 0.1) * 0.75);
+
+  // Non-positive flap rate clamps via flapHz to 0 Hz, holding phase constant.
+  const frozen = birdKinematics(
+    { ...baseBird, phase: 0.25 },
+    { ...baseLayer, flap: -30 },
+    cols,
+    10,
+    false,
+  );
+  assert.equal(frozen.stepIndex, 4);
+
+  // Step quantisation clamps steps to at least 1.
+  const oneStep = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapSteps: 0 },
+    cols,
+    0,
+    false,
+  );
+  assert.equal(oneStep.stepIndex, 1);
+  assert.equal(oneStep.droop, 0.9);
+
+  // Whole-block snapping rounds x and y when enabled and leaves fractions when off.
+  const unsnapped = birdKinematics(
+    { ...baseBird, offset: 12.6, wing: 7.5 },
+    { ...baseLayer, lift: 10 },
+    cols,
+    0,
+    false,
+  );
+  assert.ok(!Number.isInteger(unsnapped.x), "unsnapped x keeps its fraction");
+  assert.ok(!Number.isInteger(unsnapped.y), "unsnapped y keeps its fraction");
+
+  const snapped = birdKinematics(
+    { ...baseBird, offset: 12.6, wing: 7.5 },
+    { ...baseLayer, lift: 10 },
+    cols,
+    0,
+    true,
+  );
+  assert.equal(snapped.x, Math.round(unsnapped.x));
+  assert.equal(snapped.y, Math.round(unsnapped.y));
+  assert.equal(snapped.stepIndex, unsnapped.stepIndex);
+  assert.equal(snapped.droop, unsnapped.droop);
+});
+
 test("the bird layer is deterministic for a seed", () => {
   const times = [0, 0.7, 2.3, 5.1];
   const frames = (config) => times.map((time) => birdInk(config, time));
@@ -1582,6 +1844,40 @@ test("copy values renders every shipped key, the bird layer's included", () => {
   assert.match(text, /^ {2}l1Count: 5,$/m);
   assert.match(text, /^ {2}l2Spread: 0.64,$/m);
   assert.match(text, /^ {2}mode: "frame",$/m);
+});
+
+test("wrap maps positive and negative inputs into [0, period)", () => {
+  assert.equal(wrap(0, 10), 0);
+  assert.equal(wrap(3, 10), 3);
+  assert.equal(wrap(10, 10), 0);
+  assert.equal(wrap(23, 10), 3);
+  assert.equal(wrap(-1, 10), 9);
+  assert.equal(wrap(-10, 10), 0);
+  assert.ok(Object.is(wrap(-10, 10), 0), "negative multiple wraps to +0");
+  assert.equal(wrap(-23, 10), 7);
+  assert.ok(Math.abs(wrap(-0.25, 4) - 3.75) < 1e-12);
+  assert.ok(Math.abs(wrap(5.5, 4) - 1.5) < 1e-12);
+});
+
+test("sky-field exports the shared drift, warp, and sky bias constants", () => {
+  assert.equal(EVOLVE_DRIFT_X, 42);
+  assert.equal(SKY_BIAS_SCALE, 0.7);
+  assert.equal(WARP_CELLS_MAX, 14);
+  assert.equal(WARP_SPEED_MAX, 0.8);
+  assert.equal(WARP_ROW_FREQUENCY, 0.055);
+});
+
+test("sky-tone re-exports clamp01 and smoothstep from wheel-core", () => {
+  assert.equal(skyClamp01, wheelClamp01);
+  assert.equal(skySmoothstep, wheelSmoothstep);
+  assert.equal(smoothstep, wheelSmoothstep);
+
+  for (const input of [-2, -0.01, 0, 0.25, 0.5, 0.75, 1, 1.5]) {
+    assert.equal(skyClamp01(input), wheelClamp01(input));
+    assert.equal(skySmoothstep(input), wheelSmoothstep(input));
+  }
+  assert.ok(Number.isNaN(skyClamp01(Number.NaN)));
+  assert.ok(Number.isNaN(skySmoothstep(Number.NaN)));
 });
 
 test("copy values pins the shipped seeds, not the live visit", () => {

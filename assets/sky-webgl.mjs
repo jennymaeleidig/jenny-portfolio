@@ -26,7 +26,15 @@
  */
 
 import { SKY_DEFAULTS } from "./sky-config.mjs";
-import { BIRD_INK, birdLayer } from "./sky-birds.mjs";
+import { BIRD_INK, birdKinematics, birdLayer } from "./sky-birds.mjs";
+import {
+  EVOLVE_DRIFT_X,
+  SKY_BIAS_SCALE,
+  WARP_CELLS_MAX,
+  WARP_ROW_FREQUENCY,
+  WARP_SPEED_MAX,
+  wrap,
+} from "./sky-field.mjs";
 import { STAR_DIM, STAR_THRESHOLDS, STAR_TINTS } from "./sky-stars.mjs";
 import { BAYER4, RAMP, clamp01, rampAt, thresholds } from "./sky-tone.mjs";
 
@@ -634,17 +642,16 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
     const evolveBias = (config.evolve / 100) * 1;
     const evolveSpeed = config.evolveSpeed / 100;
     const evolveTilt = config.evolveTilt / 100;
-    const warpCells = (config.warp / 100) * 14;
-    const warpSpeed = (config.warpSpeed / 100) * 0.8;
-    const warpPhase = (((time * warpSpeed) % TAU) + TAU) % TAU;
-    const drift = ((offset % field.width) + field.width) % field.width;
+    const warpCells = (config.warp / 100) * WARP_CELLS_MAX;
+    const warpSpeed = (config.warpSpeed / 100) * WARP_SPEED_MAX;
+    const warpPhase = wrap(time * warpSpeed, TAU);
+    const drift = wrap(offset, field.width);
 
-    const evolveShiftX =
-      (((time * evolveSpeed * 42) % field.width) + field.width) % field.width;
+    const evolveShiftX = wrap(time * evolveSpeed * EVOLVE_DRIFT_X, field.width);
     const flowWhole = Math.floor(evolveShiftX);
     const flowFrac = evolveShiftX - flowWhole;
-    const evolveShiftY = time * evolveSpeed * 42 * evolveTilt;
-    const flowShiftY = ((evolveShiftY % rows) + rows) % rows;
+    const evolveShiftY = time * evolveSpeed * EVOLVE_DRIFT_X * evolveTilt;
+    const flowShiftY = wrap(evolveShiftY, rows);
 
     const state = {
       time,
@@ -712,10 +719,10 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
     gl.uniform1f(locations.drift, state.drift);
     gl.uniform1f(locations.warpPhase, state.warpPhase);
     gl.uniform1f(locations.warpCells, state.warpCells);
-    gl.uniform1f(locations.warpRow, 0.055);
+    gl.uniform1f(locations.warpRow, WARP_ROW_FREQUENCY);
     gl.uniform1f(locations.gain, config.gain);
     gl.uniform1f(locations.fallBase, config.falloff / 100);
-    gl.uniform1f(locations.skyBias, (config.sky / 100 - 0.5) * 0.7);
+    gl.uniform1f(locations.skyBias, (config.sky / 100 - 0.5) * SKY_BIAS_SCALE);
     gl.uniform1f(locations.evolveBias, state.evolveBias);
     gl.uniform1f(locations.evolveMin, surface.evolve.low);
     gl.uniform1f(locations.evolveSpan, surface.evolve.span);
@@ -781,7 +788,7 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
       ((t * TAU) / 11.7) % TAU,
     ];
     for (let i = 0; i < 3; i += 1) {
-      twinklePhase[i] = ((phases[i] % TAU) + TAU) % TAU;
+      twinklePhase[i] = wrap(phases[i], TAU);
     }
     gl.uniform3fv(locations.twinklePhase, twinklePhase);
   }
@@ -807,33 +814,21 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
         config.birdMaxSlope,
       ]);
 
+      const snap = config.birdSnap >= 0.5;
       for (const bird of birds.birds) {
         if (count >= MAX_BIRDS) break;
         const layer = bird.layer === 0 ? params[0] : params[1];
-        const wing = bird.wing;
-        const raw = state.time * bird.speed + bird.offset;
-        let bx = field.cols + 2 * wing - (raw % bird.span);
+        const { x, y, droop } = birdKinematics(
+          bird,
+          layer,
+          field.cols,
+          state.time,
+          snap,
+        );
 
-        const beat =
-          state.time * flapHz(layer.flap) * bird.flapVariance + bird.phase;
-        let flap = 0.5 + 0.5 * Math.sin(beat * TAU);
-        flap = Math.pow(flap, layer.flapEase);
-        if (layer.invert >= 0.5) flap = 1 - flap;
-        const steps = Math.max(1, Math.round(layer.flapSteps));
-        const stepIndex = Math.round(flap * steps);
-        flap = stepIndex / steps;
-
-        let by = bird.row - (layer.lift / 100) * wing * flap;
-        const snap = config.birdSnap >= 0.5;
-        if (snap) {
-          bx = Math.round(bx);
-          by = Math.round(by);
-        }
-        const droop = layer.droopMax + (layer.droopMin - layer.droopMax) * flap;
-
-        birdA[count * 4] = bx;
-        birdA[count * 4 + 1] = by;
-        birdA[count * 4 + 2] = wing;
+        birdA[count * 4] = x;
+        birdA[count * 4 + 1] = y;
+        birdA[count * 4 + 2] = bird.wing;
         birdA[count * 4 + 3] = droop;
         birdB[count * 4] = bird.layer;
         birdB[count * 4 + 1] = visible;
@@ -885,8 +880,4 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
       return surface;
     },
   };
-}
-
-function flapHz(birdFlap) {
-  return Math.max(0, birdFlap) / 60;
 }

@@ -1,12 +1,17 @@
 // Project pages: one markdown file becomes one page
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   build,
-  buildFixture,
   escapeRegExp,
   root,
   sharedSite,
@@ -54,7 +59,7 @@ category: software`,
     "# With Frontmatter\n\nThe body is rendered on its own.\n",
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "with-frontmatter", "index.html"),
@@ -83,7 +88,7 @@ links:
     "# All Fields\n\nProse from the same file.\n",
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "all-fields", "index.html"),
@@ -93,11 +98,69 @@ links:
   assert.match(page, /<h1>All Fields<\/h1>/);
   assert.match(
     page,
-    /<p class="meta">games &middot; 2026 &middot; <span class="status">study<\/span><\/p>/,
+    /<p class="meta">Games &middot; 2026 &middot; <span class="status">study<\/span><\/p>/,
   );
   assert.match(page, /href="https:\/\/example\.com\/itch"/);
   assert.match(page, /href="https:\/\/example\.com\/repo"/);
   assert.match(page, /Prose from the same file\./);
+});
+
+test("a project page resolves custom and HTML-escaped category labels from vocabulary", () => {
+  const content = mkdtempSync(join(tmpdir(), "portfolio-cat-label-"));
+  const vocab = mkdtempSync(join(tmpdir(), "portfolio-cat-vocab-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-cat-label-dist-"));
+
+  writeFileSync(
+    join(vocab, "categories"),
+    'field-notes=Field Notes\nlab=R&D <Lab> "One"\n',
+  );
+  writeFileSync(join(vocab, "statuses"), "shipped=shipped\n");
+  writeFileSync(
+    join(vocab, "career-sections"),
+    "experience=Experience\nvolunteering=Volunteering\neducation=Education\nskills=Skills\n",
+  );
+
+  writeProject(
+    content,
+    "custom-label",
+    `year: 2026
+status: shipped
+category: field-notes`,
+    "# Custom Label\n\nUses a custom category label.\n",
+  );
+  writeProject(
+    content,
+    "escaped-label",
+    `year: 2026
+status: shipped
+category: lab`,
+    "# Escaped Label\n\nUses a category label with HTML metacharacters.\n",
+  );
+
+  build(dist, { CONTENT_DIR: content, VOCABULARY_DIR: vocab });
+
+  const customPage = readFileSync(
+    join(dist, "projects", "custom-label", "index.html"),
+    "utf8",
+  );
+  assert.match(
+    customPage,
+    /<p class="meta">Field Notes &middot; 2026 &middot; <span class="status">shipped<\/span><\/p>/,
+  );
+
+  const escapedPage = readFileSync(
+    join(dist, "projects", "escaped-label", "index.html"),
+    "utf8",
+  );
+  assert.match(
+    escapedPage,
+    /<p class="meta">R&amp;D &lt;Lab&gt; &quot;One&quot; &middot; 2026 &middot; <span class="status">shipped<\/span><\/p>/,
+  );
+  assert.equal(
+    escapedPage.includes("<Lab>"),
+    false,
+    "project page must not contain unescaped HTML from category labels",
+  );
 });
 
 test("a link prints its title verbatim, so a project can title any link", () => {
@@ -122,7 +185,7 @@ links:
     url: 'https://example.com/notes'`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "titled-links", "index.html"),
@@ -158,7 +221,7 @@ status: shipped
 category: software`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "no-links", "index.html"),
@@ -210,6 +273,7 @@ test("every page carries a share card built from the sky poster", () => {
     const page = readFileSync(file, "utf8");
     const where = relative(root, file);
     const title = page.match(/<title>([^<]*)<\/title>/)?.[1];
+    assert.ok(title, `${where} has a title`);
     const shareTitle = title.endsWith(`, ${SITE_NAME}`)
       ? title.slice(0, -`, ${SITE_NAME}`.length)
       : title;
@@ -306,7 +370,7 @@ category: software`,
 Guns & roses, <3 and "quoted" text.`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "ampersands", "index.html"),
@@ -341,10 +405,25 @@ test("every page has one h1 and real landmarks", () => {
 test("every page preloads the self-hosted font", () => {
   for (const file of htmlFiles) {
     const html = readFileSync(file, "utf8");
-    assert.match(html, /<link[^>]*rel="preload"[^>]*>/);
-    assert.match(html, /href="\/assets\/fonts\/CommitMonoV143-VF\.woff2"/);
-    assert.match(html, /as="font"/);
-    assert.match(html, /type="font\/woff2"/);
+    const where = relative(root, file);
+    const links = html.match(/<link\b[^>]*>/g) ?? [];
+    const preload = links.find((tag) => /\srel\s*=\s*"preload"/.test(tag));
+    assert.ok(preload, `${where} has a font preload link`);
+    assert.match(
+      preload,
+      /\shref\s*=\s*"\/assets\/fonts\/CommitMonoV143-VF\.woff2"/,
+      `${where} preloads CommitMonoV143-VF.woff2`,
+    );
+    assert.match(
+      preload,
+      /\sas\s*=\s*"font"/,
+      `${where} preloads the font as a font`,
+    );
+    assert.match(
+      preload,
+      /\stype\s*=\s*"font\/woff2"/,
+      `${where} declares font/woff2 on the preload link`,
+    );
     assert.match(html, /href="\/assets\/reset\.css"/);
     assert.match(html, /href="\/assets\/site\.css"/);
   }
