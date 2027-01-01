@@ -12,8 +12,8 @@ source "$SITE_ROOT/layouts/shell.sh"
 slug=${POST_URL#/post/}
 slug=${slug%.html}
 
-facts=$(project_show "$slug" title category status year cover blurb_text)
-IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover blurb_text <<< "$facts"
+facts=$(project_show "$slug" title category status year cover cover_width cover_height blurb_text)
+IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover cover_width cover_height blurb_text <<< "$facts"
 
 title=$(html_escape "$raw_title")
 category=$(html_escape "$(vocabulary_label categories "$raw_category")")
@@ -36,8 +36,12 @@ cat <<EOF
 EOF
 
 if [[ -n $cover ]]; then
+  cover_size_attrs=
+  if [[ -n $cover_width && -n $cover_height ]]; then
+    cover_size_attrs=" width=\"$(html_escape "$cover_width")\" height=\"$(html_escape "$cover_height")\""
+  fi
   cat <<EOF
-          <figure class="cover"><img src="$(html_escape "$cover")" alt="$title cover"></figure>
+          <figure class="cover"><img src="$(html_escape "$cover")" alt="$title cover"${cover_size_attrs} fetchpriority="high" decoding="async"></figure>
 EOF
 fi
 
