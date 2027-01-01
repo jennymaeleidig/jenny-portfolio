@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FIXTURE_ENV, buildScript } from "./support/site.mjs";
 
 // The shell modules are tested through the same interface a layout crosses:
 // source the module, call the accessor, read the output.
@@ -927,9 +928,9 @@ test("scripts/build.sh rejects an education file with a unit-separator-injected 
   );
 
   const dist = join(work, "dist");
-  const result = spawnSync(join(root, "scripts", "build.sh"), [dist], {
+  const result = spawnSync(buildScript, [dist], {
     cwd: root,
-    env: { ...process.env, CAREER_DIR: testCareerDir },
+    env: { ...process.env, ...FIXTURE_ENV, CAREER_DIR: testCareerDir },
     encoding: "utf8",
   });
 
@@ -970,9 +971,9 @@ test("scripts/build.sh rejects a career body file that resolves outside CAREER_D
   symlinkSync(outsideFile, join(testCareerDir, "experience", "escape.md"));
 
   const dist = join(work, "dist");
-  const result = spawnSync(join(root, "scripts", "build.sh"), [dist], {
+  const result = spawnSync(buildScript, [dist], {
     cwd: root,
-    env: { ...process.env, CAREER_DIR: testCareerDir },
+    env: { ...process.env, ...FIXTURE_ENV, CAREER_DIR: testCareerDir },
     encoding: "utf8",
   });
 
