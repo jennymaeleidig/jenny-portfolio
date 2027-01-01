@@ -1,5 +1,5 @@
 // The palette strip: stored choice, boot script and the DOM half of the switch
-import { test } from "node:test";
+import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +13,6 @@ import {
 } from "../assets/theme-core.mjs";
 import { root, sharedSite } from "./support/site.mjs";
 
-const { output, siteCss } = await sharedSite();
 const theme = readFileSync(join(root, "assets", "theme.js"), "utf8");
 const shell = readFileSync(join(root, "layouts", "shell.sh"), "utf8");
 
@@ -49,17 +48,6 @@ test("the shell boot script carries the same key and dark token", () => {
     /document\.documentElement\.dataset\.theme = "\$theme_dark"/,
     "the boot script applies the dark token before paint",
   );
-});
-
-test("the home page starts light and leaves the choice to the boot script", () => {
-  const home = readFileSync(join(output, "index.html"), "utf8");
-
-  assert.doesNotMatch(
-    home,
-    /<html[^>]*\bdata-theme=/,
-    "the markup does not preselect a theme",
-  );
-  assert.match(home, /<meta name="color-scheme" content="light">/);
 });
 
 test("the strip syncs every control from the active theme", () => {
@@ -205,16 +193,6 @@ test("the production strip carries none of the prototype's controls", () => {
     "readout",
   ]) {
     assert.equal(theme.includes(leftover), false, `${leftover} is not shipped`);
-  }
-});
-
-test("the theme does not follow the system preference", () => {
-  for (const [name, source] of [
-    ["site.css", siteCss],
-    ["theme.js", theme],
-    ["shell.sh", shell],
-  ]) {
-    assert.doesNotMatch(source, /prefers-color-scheme/, `${name} stays manual`);
   }
 });
 
@@ -367,4 +345,38 @@ test("a grouped selector and an inactive block are read correctly", () => {
     [],
     "the dark selector is not in the screen rule list",
   );
+});
+
+describe("built site", () => {
+  let output;
+  let siteCss;
+
+  before(async () => {
+    ({ output, siteCss } = await sharedSite());
+  });
+
+  test("the home page starts light and leaves the choice to the boot script", () => {
+    const home = readFileSync(join(output, "index.html"), "utf8");
+
+    assert.doesNotMatch(
+      home,
+      /<html[^>]*\bdata-theme=/,
+      "the markup does not preselect a theme",
+    );
+    assert.match(home, /<meta name="color-scheme" content="light">/);
+  });
+
+  test("the theme does not follow the system preference", () => {
+    for (const [name, source] of [
+      ["site.css", siteCss],
+      ["theme.js", theme],
+      ["shell.sh", shell],
+    ]) {
+      assert.doesNotMatch(
+        source,
+        /prefers-color-scheme/,
+        `${name} stays manual`,
+      );
+    }
+  });
 });

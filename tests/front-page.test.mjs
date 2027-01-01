@@ -1,5 +1,5 @@
 // The front page, About and Now: what a visitor meets
-import { test } from "node:test";
+import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +11,6 @@ import {
   sharedSite,
   writeProject,
 } from "./support/site.mjs";
-
-const { output, htmlFiles } = await sharedSite();
 
 test("the front page lists the featured projects and leaves the others off", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-featured-"));
@@ -190,18 +188,27 @@ test("About renders its prose, a photo and the primary links", () => {
   }
 });
 
-test("the photo appears only on About", () => {
-  for (const file of htmlFiles) {
-    if (file === join(output, "about", "index.html")) {
-      continue;
+describe("built site", () => {
+  let output;
+  let htmlFiles;
+
+  before(async () => {
+    ({ output, htmlFiles } = await sharedSite());
+  });
+
+  test("the photo appears only on About", () => {
+    for (const file of htmlFiles) {
+      if (file === join(output, "about", "index.html")) {
+        continue;
+      }
+      const html = readFileSync(file, "utf8");
+      assert.doesNotMatch(
+        html,
+        /portrait/,
+        `${relative(root, file)} must not show the photo`,
+      );
     }
-    const html = readFileSync(file, "utf8");
-    assert.doesNotMatch(
-      html,
-      /portrait/,
-      `${relative(root, file)} must not show the photo`,
-    );
-  }
+  });
 });
 
 test("Now renders a visible update date and one row per section", () => {
