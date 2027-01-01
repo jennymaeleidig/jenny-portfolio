@@ -31,12 +31,13 @@ if [[ -z $routes ]]; then
   exit 1
 fi
 
+_html_escape site_host_html "$site_host"
 {
   printf '<?xml version="1.0" encoding="UTF-8"?>\n'
   printf '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
   while IFS= read -r route; do
-    printf '  <url><loc>%s%s</loc></url>\n' \
-      "$(html_escape "$site_host")" "$(html_escape "$route")"
+    _html_escape route_html "$route"
+    printf '  <url><loc>%s%s</loc></url>\n' "$site_host_html" "$route_html"
   done <<< "$routes"
   printf '</urlset>\n'
 } > "$DIST/sitemap.xml"

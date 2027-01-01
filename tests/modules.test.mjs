@@ -569,6 +569,125 @@ test(
   },
 );
 
+test("html_escape and _html_escape escape &, <, >, and double quotes while leaving single quotes intact", () => {
+  /** @type {Array<[string, string, string]>} */
+  const cases = [
+    ["plain text", "Hello world", "Hello world"],
+    ["ampersand", "A & B & C", "A &amp; B &amp; C"],
+    [
+      "angle brackets",
+      "<script>alert(1)</script>",
+      "&lt;script&gt;alert(1)&lt;/script&gt;",
+    ],
+    ["double quotes", 'say "hi"', "say &quot;hi&quot;"],
+    ["single quotes stay unescaped", "Jenny's 'build'", "Jenny's 'build'"],
+    [
+      "combined HTML characters",
+      `AT&T <"1" & '2'>`,
+      "AT&amp;T &lt;&quot;1&quot; &amp; '2'&gt;",
+    ],
+    ["already escaped entity", "&amp;", "&amp;amp;"],
+    ["empty string", "", ""],
+    [
+      "multiline text",
+      "line 1 & <tag>\nline 2 \"quote\" 'single'",
+      "line 1 &amp; &lt;tag&gt;\nline 2 &quot;quote&quot; 'single'",
+    ],
+    ["backslashes and format chars", "a\\b %s -n", "a\\b %s -n"],
+  ];
+
+  for (const [name, input, expected] of cases) {
+    assert.equal(
+      shell(`set -u\nhtml_escape "$INPUT"`, { INPUT: input }),
+      expected,
+      `html_escape: ${name}`,
+    );
+    assert.equal(
+      shell(`set -u\nout=""\n_html_escape out "$INPUT"\nprintf '%s' "$out"`, {
+        INPUT: input,
+      }),
+      expected,
+      `_html_escape: ${name}`,
+    );
+  }
+
+  // Omitted argument under set -u produces an empty string.
+  assert.equal(shell(`set -u\nhtml_escape`), "");
+  assert.equal(
+    shell(`set -u\nout="x"\n_html_escape out\nprintf '%s' "$out"`),
+    "",
+  );
+
+  // In-place assignment into the same variable works safely.
+  assert.equal(
+    shell(
+      `set -u\ntext='a & <b> "c"'\n_html_escape text "$text"\nprintf '%s' "$text"`,
+    ),
+    "a &amp; &lt;b&gt; &quot;c&quot;",
+  );
+});
+
+test("html_escape produces identical output with patsub_replacement enabled or disabled", () => {
+  const input = `A & <"B"> 'C'`;
+  const expected = "A &amp; &lt;&quot;B&quot;&gt; 'C'";
+  for (const flag of ["-s", "-u"]) {
+    const output = shell(
+      `shopt ${flag} patsub_replacement 2>/dev/null || true\nhtml_escape "$INPUT"`,
+      { INPUT: input },
+    );
+    assert.equal(output, expected, `shopt ${flag} patsub_replacement`);
+  }
+});
+
+test("html_escape and _html_escape run in pure Bash without invoking sed", () => {
+  const input = `A & <"B"> 'C'\nline 2`;
+  const expected = "A &amp; &lt;&quot;B&quot;&gt; 'C'\nline 2";
+  assert.equal(
+    shell(`PATH=""\nhtml_escape "$INPUT"`, { INPUT: input }),
+    expected,
+  );
+  assert.equal(
+    shell(`PATH=""\n_html_escape out "$INPUT"\nprintf '%s' "$out"`, {
+      INPUT: input,
+    }),
+    expected,
+  );
+});
+
+test(
+  "html_escape and _html_escape survive the bash 3.2 compatibility floor",
+  { skip: bash32 ? false : "/bin/bash is not bash 3.2" },
+  () => {
+    const input = `AT&T <"1" & '2'>\nline 2`;
+    const expected = "AT&amp;T &lt;&quot;1&quot; &amp; '2'&gt;\nline 2";
+    const escaped = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        `set -u\nsource "$1"\nPATH=""\nhtml_escape "$2"`,
+        "modules-test",
+        lib,
+        input,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(escaped, expected);
+
+    const inPlace = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        `set -u\nsource "$1"\nPATH=""\n_html_escape out "$2"\nprintf '%s' "$out"`,
+        "modules-test",
+        lib,
+        input,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(inPlace, expected);
+  },
+);
+
 test("lists, mappings and unparseable lines keep their record shapes", () => {
   const file = page(
     [

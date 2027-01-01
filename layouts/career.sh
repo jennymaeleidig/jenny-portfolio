@@ -56,15 +56,20 @@ validate_career_body_file() {
 # body. Education has no body, so it passes an empty body field.
 career_disclosure() {
   local summary=$1 location=$2 dates=$3 note=$4 file=$5
+  local summary_html location_html dates_html note_html
+  _html_escape summary_html "$summary"
+  _html_escape dates_html "$dates"
   printf '          <details class="career-disclosure">\n'
-  printf '            <summary>%s</summary>\n' "$(html_escape "$summary")"
+  printf '            <summary>%s</summary>\n' "$summary_html"
   printf '            <p class="career-meta">'
   if [[ -n $location ]]; then
-    printf '<span class="meta">%s</span> ' "$(html_escape "$location")"
+    _html_escape location_html "$location"
+    printf '<span class="meta">%s</span> ' "$location_html"
   fi
-  printf '<span class="career-dates">%s</span>' "$(html_escape "$dates")"
+  printf '<span class="career-dates">%s</span>' "$dates_html"
   if [[ -n $note ]]; then
-    printf ' <span class="career-note">%s</span>' "$(html_escape "$note")"
+    _html_escape note_html "$note"
+    printf ' <span class="career-note">%s</span>' "$note_html"
   fi
   printf '</p>\n'
   if [[ -n $file ]]; then
@@ -79,8 +84,10 @@ career_disclosure() {
 # A skills group: the summary the reader scans, then the skills as a list,
 # which CSS lays out in two columns when the sheet is wide enough for them.
 career_group_open() {
+  local summary_html
+  _html_escape summary_html "$1"
   printf '          <details class="career-disclosure">\n'
-  printf '            <summary>%s</summary>\n' "$(html_escape "$1")"
+  printf '            <summary>%s</summary>\n' "$summary_html"
   printf '            <ul class="skill-list">\n'
 }
 
@@ -93,7 +100,7 @@ career_group_close() {
 # groups the roles and the skills, reads each file once, and formats the
 # dates; the layout only renders the record it is handed.
 render_records() {
-  local section=$1 kind first second third fourth fifth group_open=0 rows
+  local section=$1 kind first second third fourth fifth group_open=0 rows item_html
   rows=$(career_section_records "$section" "$career_dir") || return 1
   while IFS=$'\037' read -r kind first second third fourth fifth; do
     case $kind in
@@ -112,7 +119,8 @@ render_records() {
         group_open=1
         ;;
       item)
-        printf '              <li>%s</li>\n' "$(html_escape "$first")"
+        _html_escape item_html "$first"
+        printf '              <li>%s</li>\n' "$item_html"
         ;;
       *)
         echo "error: unknown career record '$kind'" >&2

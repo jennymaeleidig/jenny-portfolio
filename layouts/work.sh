@@ -33,15 +33,18 @@ rows=$(
     if [[ -n $category && $row_category != "$category" ]]; then
       continue
     fi
+    _html_escape href_html "$href"
+    _html_escape title_html "$title"
+    _html_escape year_html "$year"
     printf '            <tr>\n'
     printf '              <td class="catalogue-title"><a href="%s">%s</a></td>\n' \
-      "$(html_escape "$href")" "$(html_escape "$title")"
+      "$href_html" "$title_html"
     printf '              <td class="catalogue-blurb">%s</td>\n' "$blurb"
     if [[ -z $category ]]; then
-      printf '              <td class="catalogue-category">%s</td>\n' \
-        "$(html_escape "$(vocabulary_label categories "$row_category")")"
+      _html_escape category_html "$(vocabulary_label categories "$row_category")"
+      printf '              <td class="catalogue-category">%s</td>\n' "$category_html"
     fi
-    printf '              <td class="meta">%s</td>\n' "$(html_escape "$year")"
+    printf '              <td class="meta">%s</td>\n' "$year_html"
     printf '            </tr>\n'
   done < <(project_row_records href title blurb category year)
 )

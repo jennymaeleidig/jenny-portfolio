@@ -15,10 +15,10 @@ slug=${slug%.html}
 facts=$(project_show "$slug" title category status year cover blurb_text)
 IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover blurb_text <<< "$facts"
 
-title=$(html_escape "$raw_title")
-category=$(html_escape "$raw_category")
-status=$(html_escape "$(vocabulary_label statuses "$raw_status")")
-year=$(html_escape "$raw_year")
+_html_escape title "$raw_title"
+_html_escape category "$raw_category"
+_html_escape status "$(vocabulary_label statuses "$raw_status")"
+_html_escape year "$raw_year"
 
 # A project page is the one route jenny renders rather than post-build.sh, so
 # it asks the route table for its address and indexability instead of spelling
@@ -36,8 +36,9 @@ cat <<EOF
 EOF
 
 if [[ -n $cover ]]; then
+  _html_escape cover_html "$cover"
   cat <<EOF
-          <figure class="cover"><img src="$(html_escape "$cover")" alt="$title cover"></figure>
+          <figure class="cover"><img src="$cover_html" alt="$title cover"></figure>
 EOF
 fi
 
@@ -58,7 +59,9 @@ if ((${#links[@]})); then
 EOF
   for entry in "${links[@]}"; do
     IFS=$'\t' read -r link_title link_url <<< "$entry"
-    printf '            <li><a href="%s">%s</a></li>\n' "$(html_escape "$link_url")" "$(html_escape "$link_title")"
+    _html_escape link_url_html "$link_url"
+    _html_escape link_title_html "$link_title"
+    printf '            <li><a href="%s">%s</a></li>\n' "$link_url_html" "$link_title_html"
   done
   printf '          </ul>\n'
 fi
@@ -73,7 +76,8 @@ if ((${#tags[@]})); then
           <ul class="tags" aria-label="Tags">
 EOF
   for tag in "${tags[@]}"; do
-    printf '            <li>%s</li>\n' "$(html_escape "$tag")"
+    _html_escape tag_html "$tag"
+    printf '            <li>%s</li>\n' "$tag_html"
   done
   printf '          </ul>\n'
 fi
