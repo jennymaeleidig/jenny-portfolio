@@ -97,12 +97,61 @@ category: software`,
     "no card carries a closing rule of its own",
   );
   assert.match(cards[0], /href="\/projects\/featured-game\/"/);
-  assert.match(cards[0], /games/);
-  assert.match(cards[0], /2026/);
+  assert.match(cards[0], /<p class="meta">Games &middot; 2026<\/p>/);
   assert.match(cards[1], /href="\/projects\/featured-sound\/"/);
-  assert.match(cards[1], /sound/);
-  assert.match(cards[1], /2024/);
+  assert.match(cards[1], /<p class="meta">Sound &middot; 2024<\/p>/);
   assert.doesNotMatch(home, /quiet-web/);
+});
+
+test("featured cards resolve custom and HTML-escaped category labels from vocabulary", () => {
+  const content = mkdtempSync(join(tmpdir(), "portfolio-home-cat-"));
+  const vocab = mkdtempSync(join(tmpdir(), "portfolio-home-vocab-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-home-cat-dist-"));
+
+  writeFileSync(
+    join(vocab, "categories"),
+    'field-notes=Field Notes\nlab=R&D <Lab> "One"\n',
+  );
+  writeFileSync(join(vocab, "statuses"), "shipped=shipped\n");
+  writeFileSync(
+    join(vocab, "career-sections"),
+    "experience=Experience\nvolunteering=Volunteering\neducation=Education\nskills=Skills\n",
+  );
+
+  writeProject(
+    content,
+    "featured-custom",
+    `year: 2026
+status: shipped
+category: field-notes
+featured: true`,
+  );
+  writeProject(
+    content,
+    "featured-escaped",
+    `year: 2025
+status: shipped
+category: lab
+featured: true`,
+  );
+
+  build(dist, { CONTENT_DIR: content, VOCABULARY_DIR: vocab });
+
+  const home = readFileSync(join(dist, "index.html"), "utf8");
+  const cards = [...home.matchAll(/<li class="card">([\s\S]*?)<\/li>/g)].map(
+    ([, card]) => card,
+  );
+  assert.equal(cards.length, 2);
+  assert.match(cards[0], /<p class="meta">Field Notes &middot; 2026<\/p>/);
+  assert.match(
+    cards[1],
+    /<p class="meta">R&amp;D &lt;Lab&gt; &quot;One&quot; &middot; 2025<\/p>/,
+  );
+  assert.equal(
+    home.includes("<Lab>"),
+    false,
+    "front page must not contain unescaped HTML from category labels",
+  );
 });
 
 // About and Now are hand-written pages, so these tests give the build their

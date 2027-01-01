@@ -1,7 +1,13 @@
 // Project pages: one markdown file becomes one page
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -93,11 +99,69 @@ links:
   assert.match(page, /<h1>All Fields<\/h1>/);
   assert.match(
     page,
-    /<p class="meta">games &middot; 2026 &middot; <span class="status">study<\/span><\/p>/,
+    /<p class="meta">Games &middot; 2026 &middot; <span class="status">study<\/span><\/p>/,
   );
   assert.match(page, /href="https:\/\/example\.com\/itch"/);
   assert.match(page, /href="https:\/\/example\.com\/repo"/);
   assert.match(page, /Prose from the same file\./);
+});
+
+test("a project page resolves custom and HTML-escaped category labels from vocabulary", () => {
+  const content = mkdtempSync(join(tmpdir(), "portfolio-cat-label-"));
+  const vocab = mkdtempSync(join(tmpdir(), "portfolio-cat-vocab-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-cat-label-dist-"));
+
+  writeFileSync(
+    join(vocab, "categories"),
+    'field-notes=Field Notes\nlab=R&D <Lab> "One"\n',
+  );
+  writeFileSync(join(vocab, "statuses"), "shipped=shipped\n");
+  writeFileSync(
+    join(vocab, "career-sections"),
+    "experience=Experience\nvolunteering=Volunteering\neducation=Education\nskills=Skills\n",
+  );
+
+  writeProject(
+    content,
+    "custom-label",
+    `year: 2026
+status: shipped
+category: field-notes`,
+    "# Custom Label\n\nUses a custom category label.\n",
+  );
+  writeProject(
+    content,
+    "escaped-label",
+    `year: 2026
+status: shipped
+category: lab`,
+    "# Escaped Label\n\nUses a category label with HTML metacharacters.\n",
+  );
+
+  build(dist, { CONTENT_DIR: content, VOCABULARY_DIR: vocab });
+
+  const customPage = readFileSync(
+    join(dist, "projects", "custom-label", "index.html"),
+    "utf8",
+  );
+  assert.match(
+    customPage,
+    /<p class="meta">Field Notes &middot; 2026 &middot; <span class="status">shipped<\/span><\/p>/,
+  );
+
+  const escapedPage = readFileSync(
+    join(dist, "projects", "escaped-label", "index.html"),
+    "utf8",
+  );
+  assert.match(
+    escapedPage,
+    /<p class="meta">R&amp;D &lt;Lab&gt; &quot;One&quot; &middot; 2026 &middot; <span class="status">shipped<\/span><\/p>/,
+  );
+  assert.equal(
+    escapedPage.includes("<Lab>"),
+    false,
+    "project page must not contain unescaped HTML from category labels",
+  );
 });
 
 test("a link prints its title verbatim, so a project can title any link", () => {
