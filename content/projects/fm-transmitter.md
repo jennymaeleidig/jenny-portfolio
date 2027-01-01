@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: hardware
-cover: /assets/projects/fm-transmitter/cover.jpg
+cover: /assets/projects/fm-transmitter/cover.webp
 tags:
   - fm radio
   - transmitter
