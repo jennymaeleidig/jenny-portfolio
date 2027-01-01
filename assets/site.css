@@ -865,14 +865,6 @@ main > :last-child > :last-child {
   background: var(--notch-color);
   backface-visibility: hidden;
   will-change: transform, opacity;
-  --bleed: 0px;
-}
-
-.wheel-notch::before {
-  content: "";
-  position: absolute;
-  inset: 0 calc(var(--bleed) * -1);
-  background: inherit;
 }
 
 /*
