@@ -1337,10 +1337,10 @@ test("build.sh refuses to clean '/' or its own repository root before touching d
   );
 });
 
-test("sitemap.sh fails when SITE_HOST and BLOG_HOST are missing or no indexable routes exist", () => {
+test("sitemap.sh fails when SITE_HOST is missing or no indexable routes exist", () => {
   const sitemapScript = join(root, "scripts", "sitemap.sh");
 
-  // 1. Missing SITE_HOST and BLOG_HOST.
+  // 1. Missing SITE_HOST.
   const noHostDist = mkdtempSync(join(tmpdir(), "portfolio-sitemap-nohost-"));
   const noHostMeta = mkdtempSync(join(tmpdir(), "portfolio-sitemap-meta-"));
   const baseEnv = { ...process.env };
@@ -1360,9 +1360,9 @@ test("sitemap.sh fails when SITE_HOST and BLOG_HOST are missing or no indexable 
   assert.notEqual(
     noHostResult.status,
     0,
-    "sitemap.sh must fail when both SITE_HOST and BLOG_HOST are unset",
+    "sitemap.sh must fail when SITE_HOST is unset",
   );
-  assert.match(noHostResult.stderr, /SITE_HOST or BLOG_HOST is required/);
+  assert.match(noHostResult.stderr, /SITE_HOST is required/);
   assert.equal(existsSync(join(noHostDist, "sitemap.xml")), false);
   assert.equal(existsSync(join(noHostDist, "robots.txt")), false);
 

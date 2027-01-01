@@ -16,9 +16,9 @@ if [[ $indexable != false ]]; then
   exit 1
 fi
 
-site=${SITE_HOST:-${BLOG_HOST:-}}
+site=${SITE_HOST:-}
 if [[ -z $site ]]; then
-  echo "error: SITE_HOST or BLOG_HOST is required to address a page" >&2
+  echo "error: SITE_HOST is required to address a page" >&2
   exit 1
 fi
 site=${site%/}
