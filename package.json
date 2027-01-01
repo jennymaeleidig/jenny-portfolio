@@ -8,7 +8,9 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "lint:shell": "make lint-shell",
     "prepare": "husky",
+    "smoke": "make smoke",
     "test": "make test",
     "build": "make build"
   },

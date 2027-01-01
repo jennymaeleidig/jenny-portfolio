@@ -27,13 +27,43 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Install the markdown parser
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmark-gfm
+          sudo apt-get install -y cmark-gfm shellcheck
+
+      - name: Lint shell
+        run: npm run lint:shell
 
       - name: Build
         run: npm run build
 
+      - name: Smoke test production build
+        run: npm run smoke
+
       - name: Test
         run: npm test
+
+  bash-3-2:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verify /bin/bash is Bash 3.2
+        run: |
+          /bin/bash --version | grep -q 'version 3\.2' || {
+            echo "error: expected /bin/bash to be Bash 3.2" >&2
+            /bin/bash --version >&2
+            exit 1
+          }
+
+      - name: Run Bash 3.2 compatibility test
+        run: |
+          output=$(node --test --test-name-pattern="bash 3\.2" tests/modules.test.mjs)
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | grep -q '^# pass [1-9]'
+          printf '%s\n' "$output" | grep -q '^# skipped 0$'

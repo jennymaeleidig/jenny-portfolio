@@ -33,13 +33,19 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Install the markdown parser
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmark-gfm
+          sudo apt-get install -y cmark-gfm shellcheck
+
+      - name: Lint shell
+        run: make lint-shell
 
       - name: Build
         run: make build
+
+      - name: Smoke test production build
+        run: make smoke
 
       - name: Test
         run: make test
