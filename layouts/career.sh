@@ -159,34 +159,17 @@ else
 fi
 
 tabs=$(tab_bar career) || exit 1
+filters=$(filter_bar "Career sections" career career-sections "$section") || exit 1
 heading_html=$(html_escape "$heading")
 page_open "$heading" work "$description" "$route" "$indexable"
 cat <<EOF
         <h1>$heading_html</h1>
 $tabs
 
-        <nav aria-label="Career sections">
-          <ul class="filters">
+$filters
 EOF
 
-all_href=$(route_address career) || exit 1
-printf '            <li><a href="%s"%s>All</a></li>\n' \
-  "$(html_escape "$all_href")" "$(current_page_attr "" "$section")"
 sections=$(vocabulary_words career-sections) || exit 1
-while IFS= read -r name; do
-  [[ -n $name ]] || continue
-  section_href=$(route_address career "$name") || exit 1
-  printf '            <li><a href="%s"%s>%s</a></li>\n' \
-    "$(html_escape "$section_href")" \
-    "$(current_page_attr "$name" "$section")" \
-    "$(html_escape "$(vocabulary_label career-sections "$name")")"
-done <<< "$sections"
-
-cat <<EOF
-          </ul>
-        </nav>
-EOF
-
 while IFS= read -r name; do
   [[ -n $name ]] || continue
   if [[ -n $section && $section != "$name" ]]; then

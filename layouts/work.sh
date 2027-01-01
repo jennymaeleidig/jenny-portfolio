@@ -47,31 +47,13 @@ rows=$(
 )
 
 tabs=$(tab_bar projects) || exit 1
+filters=$(filter_bar "Categories" work categories "$category") || exit 1
 heading_html=$(html_escape "$heading")
 page_open "$heading" work "$description" "$route" "$indexable"
 cat <<EOF
         <h1>$heading_html</h1>
 $tabs
-        <nav aria-label="Categories">
-          <ul class="filters">
-EOF
-
-all_href=$(route_address work) || exit 1
-printf '            <li><a href="%s"%s>All</a></li>\n' \
-  "$(html_escape "$all_href")" "$(current_page_attr "" "$category")"
-categories=$(vocabulary_words categories) || exit 1
-while IFS= read -r name; do
-  [[ -n $name ]] || continue
-  category_href=$(route_address work "$name") || exit 1
-  printf '            <li><a href="%s"%s>%s</a></li>\n' \
-    "$(html_escape "$category_href")" \
-    "$(current_page_attr "$name" "$category")" \
-    "$(html_escape "$(vocabulary_label categories "$name")")"
-done <<< "$categories"
-
-cat <<EOF
-          </ul>
-        </nav>
+$filters
         <table class="catalogue">
           <thead>
             <tr>

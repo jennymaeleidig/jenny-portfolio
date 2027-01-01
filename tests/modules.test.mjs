@@ -22,6 +22,7 @@ const projects = join(root, "scripts", "projects.sh");
 const career = join(root, "scripts", "career.sh");
 const routes = join(root, "scripts", "routes.sh");
 const shellModule = join(root, "layouts", "shell.sh");
+const tabsModule = join(root, "layouts", "tabs.sh");
 
 function shellIn(module, script, env = {}) {
   return execFileSync(
@@ -1173,5 +1174,78 @@ test("a page head escapes HTML metacharacters in canonical and og:url addresses"
     page.includes('data-canary="1'),
     false,
     "canonical and og:url must not allow attribute injection",
+  );
+});
+
+function renderFilterBar(script, env = {}) {
+  return shellIn(tabsModule, `source "${lib}"\nsource "${routes}"\n${script}`, {
+    SITE_ROOT: root,
+    VOCABULARY_DIR: vocabularyDir,
+    DIST: join(tmpdir(), "filter-bar-dist"),
+    ...env,
+  });
+}
+
+test("filter_bar marks All current when active is empty or omitted", () => {
+  const expected =
+    '        <nav aria-label="Categories">\n' +
+    '          <ul class="filters">\n' +
+    '            <li><a href="/work/projects/" aria-current="page">All</a></li>\n' +
+    '            <li><a href="/work/games/">Games</a></li>\n' +
+    '            <li><a href="/work/sound/">Sound</a></li>\n' +
+    "          </ul>\n" +
+    "        </nav>\n";
+
+  assert.equal(
+    renderFilterBar(`filter_bar "Categories" work categories ""`),
+    expected,
+  );
+  assert.equal(
+    renderFilterBar(`filter_bar "Categories" work categories`),
+    expected,
+  );
+});
+
+test("filter_bar marks the matching item current when active is set", () => {
+  const html = renderFilterBar(
+    `filter_bar "Career sections" career career-sections skills`,
+  );
+  assert.equal(
+    html,
+    '        <nav aria-label="Career sections">\n' +
+      '          <ul class="filters">\n' +
+      '            <li><a href="/work/career/">All</a></li>\n' +
+      '            <li><a href="/work/career/experience/">Experience</a></li>\n' +
+      '            <li><a href="/work/career/skills/" aria-current="page">Skills</a></li>\n' +
+      "          </ul>\n" +
+      "        </nav>\n",
+  );
+});
+
+test("filter_bar escapes HTML metacharacters in aria-label and labels", () => {
+  const dir = mkdtempSync(join(tmpdir(), "filter-bar-escape-"));
+  writeFileSync(
+    join(dir, "categories"),
+    'games=Games & <span data-canary="1">Fun</span>\n',
+  );
+  writeFileSync(join(dir, "career-sections"), "experience=Experience\n");
+  const html = renderFilterBar(`filter_bar 'Cat & "More"' work categories ""`, {
+    VOCABULARY_DIR: dir,
+  });
+  assert.match(html, /<nav aria-label="Cat &amp; &quot;More&quot;">/);
+  assert.match(
+    html,
+    /<li><a href="\/work\/games\/">Games &amp; &lt;span data-canary=&quot;1&quot;&gt;Fun&lt;\/span&gt;<\/a><\/li>/,
+  );
+});
+
+test("filter_bar returns non-zero when route_address fails", () => {
+  assert.throws(() =>
+    renderFilterBar(`filter_bar "Unknown" nonsense categories ""`),
+  );
+  assert.throws(() =>
+    renderFilterBar(
+      `route_address() { [[ \${2:-} == sound ]] && return 1; printf '/work/%s/\\n' "\${2:-projects}"; }\nfilter_bar "Categories" work categories ""`,
+    ),
   );
 });
