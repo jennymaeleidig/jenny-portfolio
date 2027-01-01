@@ -366,10 +366,6 @@ body {
   color: var(--ink);
 }
 
-.site-header a[aria-current="page"]:hover {
-  color: var(--ink);
-}
-
 a {
   color: var(--accent);
   font-weight: inherit;
@@ -440,7 +436,7 @@ h6 {
 h1 {
   font-size: 2rem;
   line-height: calc(2 * var(--line-height));
-  margin-bottom: calc(var(--line-height) * 2);
+  margin-bottom: 0;
   text-transform: uppercase;
 }
 
@@ -450,10 +446,6 @@ h1 {
  * first paragraph of About. The title drops its own bottom margin, or the two
  * margins would collapse back to the larger one.
  */
-h1 {
-  margin-bottom: 0;
-}
-
 main h1 + * {
   margin-top: var(--line-height);
 }
@@ -1192,13 +1184,13 @@ th {
   margin: 0;
 }
 
-.career-meta .meta,
-.career-meta .career-note {
+.career-meta .meta {
   margin: 0;
   color: color-mix(in srgb, var(--ink) 75%, var(--paper));
 }
 
-.career-meta .career-dates {
+.career-meta .career-dates,
+.career-meta .career-note {
   margin: 0;
 }
 
@@ -1206,10 +1198,6 @@ th {
 .career-note {
   font-size: 0.875rem;
   color: color-mix(in srgb, var(--ink) 75%, var(--paper));
-}
-
-.career-body {
-  margin-top: calc(var(--line-height) / 2);
 }
 
 .career-body > * + * {

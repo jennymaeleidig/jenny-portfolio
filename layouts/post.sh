@@ -15,6 +15,14 @@ slug=${slug%.html}
 facts=$(project_show "$slug" title category status year cover blurb_text)
 IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover blurb_text <<< "$facts"
 
+title=''
+category=''
+status=''
+year=''
+cover_html=''
+link_url_html=''
+link_title_html=''
+tag_html=''
 _html_escape title "$raw_title"
 _html_escape category "$raw_category"
 _html_escape status "$(vocabulary_label statuses "$raw_status")"

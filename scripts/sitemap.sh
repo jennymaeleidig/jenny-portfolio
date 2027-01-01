@@ -31,6 +31,8 @@ if [[ -z $routes ]]; then
   exit 1
 fi
 
+site_host_html=''
+route_html=''
 _html_escape site_host_html "$site_host"
 {
   printf '<?xml version="1.0" encoding="UTF-8"?>\n'
