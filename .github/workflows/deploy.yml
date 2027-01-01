@@ -9,6 +9,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  attestations: write
 
 concurrency:
   group: pages
@@ -49,6 +50,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/artifact.tar
 
   deploy:
     needs: build
