@@ -15,9 +15,10 @@
 
 import { BAYER4, rampIndex, toneIndex } from "./sky-tone.mjs";
 
-function wrap(value, period) {
+/** Positive modulo wrapping `value` into `[0, period)`. */
+export function wrap(value, period) {
   const wrapped = value % period;
-  return wrapped < 0 ? wrapped + period : wrapped;
+  return wrapped < 0 ? wrapped + period : wrapped + 0;
 }
 
 /**
@@ -81,14 +82,247 @@ export function fbm(x, y, seed, periodX, octaves = 3, periodY = 0) {
  * caller does not give one. */
 export const EVOLVE_SCALE_RATIO = 1.8;
 
+/** Evolution drift speed in cells/s at `evolveSpeed = 100`. */
+export const EVOLVE_DRIFT_X = 42;
+
+/** Bias scale applied to `(config.sky / 100 - 0.5)`. */
+export const SKY_BIAS_SCALE = 0.7;
+
+/** Maximum horizontal warp amplitude in cells at `warp = 100`. */
+export const WARP_CELLS_MAX = 14;
+
+/** Maximum warp phase speed in rad/s at `warpSpeed = 100`. */
+export const WARP_SPEED_MAX = 0.8;
+
+/** Row frequency of the horizontal warp sine wave, in rad/row. */
+export const WARP_ROW_FREQUENCY = 0.055;
+
 const EVOLVE = Object.freeze({
   scaleRatio: EVOLVE_SCALE_RATIO, // × the sky's feature size, when evolveScale is not given
   octaves: 2,
   amount: 1, // half the bias at evolve = 100; the paint pass applies it twice
-  driftX: 42, // cells/s at evolveSpeed = 100
+  driftX: EVOLVE_DRIFT_X, // cells/s at evolveSpeed = 100
 });
 
 const GUTTER = 16;
+
+function fillBlendRow(
+  latticeRow,
+  blendRow,
+  latticeY,
+  seed,
+  periodX,
+  periodY,
+  hx0,
+  hx1,
+  u,
+  uInv,
+) {
+  for (let hx = 0; hx < periodX; hx += 1) {
+    latticeRow[hx] = hash(hx, latticeY, seed, periodX, periodY);
+  }
+  for (let x = 0; x < blendRow.length; x += 1) {
+    blendRow[x] = latticeRow[hx0[x]] * uInv[x] + latticeRow[hx1[x]] * u[x];
+  }
+}
+
+/**
+ * Fill a Float32Array grid with multi-octave value noise, precomputing
+ * per-octave horizontal lattice lookups and caching active vertical lattice
+ * rows and horizontal blends across adjacent scanlines.
+ */
+function buildFbmGrid({
+  output,
+  width,
+  height,
+  stepX,
+  stepY,
+  yOffset = 0,
+  seed,
+  periodX,
+  periodY = 0,
+  octaves = 3,
+  computeMean = false,
+}) {
+  const states = [];
+  let amplitude = 0.5;
+  let frequency = 1;
+  let normaliser = 0;
+
+  for (let i = 0; i < octaves; i += 1) {
+    const hx0 = new Int32Array(width);
+    const hx1 = new Int32Array(width);
+    const u = new Float64Array(width);
+    const uInv = new Float64Array(width);
+
+    for (let x = 0; x < width; x += 1) {
+      const sx = x * stepX * frequency;
+      const xi = Math.floor(sx);
+      const xf = sx - xi;
+      const ux = xf * xf * (3 - 2 * xf);
+      hx0[x] = wrap(xi, periodX);
+      hx1[x] = wrap(xi + 1, periodX);
+      u[x] = ux;
+      uInv[x] = 1 - ux;
+    }
+
+    states.push({
+      amplitude,
+      frequency,
+      seed: seed + i * 101,
+      hx0,
+      hx1,
+      u,
+      uInv,
+      latticeTop: new Float64Array(periodX),
+      latticeBot: new Float64Array(periodX),
+      blendTop: new Float64Array(width),
+      blendBot: new Float64Array(width),
+      cachedYi: NaN,
+      v: 0,
+      vInv: 1,
+    });
+
+    normaliser += amplitude;
+    amplitude *= 0.5;
+    frequency *= 2;
+  }
+
+  let meanSum = 0;
+
+  for (let y = 0; y < height; y += 1) {
+    const vy = (y - yOffset) * stepY;
+
+    for (let i = 0; i < octaves; i += 1) {
+      const oct = states[i];
+      const sy = vy * oct.frequency;
+      const yi = Math.floor(sy);
+      const yf = sy - yi;
+      const v = yf * yf * (3 - 2 * yf);
+      oct.v = v;
+      oct.vInv = 1 - v;
+
+      if (yi !== oct.cachedYi) {
+        if (yi === oct.cachedYi + 1) {
+          const prevLatticeTop = oct.latticeTop;
+          oct.latticeTop = oct.latticeBot;
+          oct.latticeBot = prevLatticeTop;
+
+          const prevBlendTop = oct.blendTop;
+          oct.blendTop = oct.blendBot;
+          oct.blendBot = prevBlendTop;
+
+          fillBlendRow(
+            oct.latticeBot,
+            oct.blendBot,
+            yi + 1,
+            oct.seed,
+            periodX,
+            periodY,
+            oct.hx0,
+            oct.hx1,
+            oct.u,
+            oct.uInv,
+          );
+        } else {
+          fillBlendRow(
+            oct.latticeTop,
+            oct.blendTop,
+            yi,
+            oct.seed,
+            periodX,
+            periodY,
+            oct.hx0,
+            oct.hx1,
+            oct.u,
+            oct.uInv,
+          );
+          fillBlendRow(
+            oct.latticeBot,
+            oct.blendBot,
+            yi + 1,
+            oct.seed,
+            periodX,
+            periodY,
+            oct.hx0,
+            oct.hx1,
+            oct.u,
+            oct.uInv,
+          );
+        }
+        oct.cachedYi = yi;
+      }
+    }
+
+    const row = y * width;
+
+    if (octaves === 3 && !computeMean) {
+      const o0 = states[0];
+      const o1 = states[1];
+      const o2 = states[2];
+      const a0 = o0.amplitude;
+      const a1 = o1.amplitude;
+      const a2 = o2.amplitude;
+      const b0t = o0.blendTop;
+      const b0b = o0.blendBot;
+      const v0 = o0.v;
+      const v0i = o0.vInv;
+      const b1t = o1.blendTop;
+      const b1b = o1.blendBot;
+      const v1 = o1.v;
+      const v1i = o1.vInv;
+      const b2t = o2.blendTop;
+      const b2b = o2.blendBot;
+      const v2 = o2.v;
+      const v2i = o2.vInv;
+
+      for (let x = 0; x < width; x += 1) {
+        const sum =
+          a0 * (b0t[x] * v0i + b0b[x] * v0) +
+          a1 * (b1t[x] * v1i + b1b[x] * v1) +
+          a2 * (b2t[x] * v2i + b2b[x] * v2);
+        output[row + x] = sum / normaliser;
+      }
+    } else if (octaves === 2 && computeMean) {
+      const o0 = states[0];
+      const o1 = states[1];
+      const a0 = o0.amplitude;
+      const a1 = o1.amplitude;
+      const b0t = o0.blendTop;
+      const b0b = o0.blendBot;
+      const v0 = o0.v;
+      const v0i = o0.vInv;
+      const b1t = o1.blendTop;
+      const b1b = o1.blendBot;
+      const v1 = o1.v;
+      const v1i = o1.vInv;
+
+      for (let x = 0; x < width; x += 1) {
+        const value =
+          (a0 * (b0t[x] * v0i + b0b[x] * v0) +
+            a1 * (b1t[x] * v1i + b1b[x] * v1)) /
+          normaliser;
+        output[row + x] = value;
+        meanSum += value;
+      }
+    } else {
+      for (let x = 0; x < width; x += 1) {
+        let sum = 0;
+        for (let i = 0; i < octaves; i += 1) {
+          const oct = states[i];
+          sum +=
+            oct.amplitude *
+            (oct.blendTop[x] * oct.vInv + oct.blendBot[x] * oct.v);
+        }
+        const value = sum / normaliser;
+        output[row + x] = value;
+        if (computeMean) meanSum += value;
+      }
+    }
+  }
+
+  return computeMean && width * height > 0 ? meanSum / (width * height) : 0;
+}
 
 /**
  * Build one period of the field, once per layout and seed.
@@ -131,13 +365,17 @@ export function build({
 
   // Row `margin` is lattice row `originY`, so the band the page shows is the
   // same sky with or without a margin, whichever way the lift goes.
-  for (let y = 0; y < height; y += 1) {
-    const row = y * width;
-    const vy = (y + originY - margin) * stepY;
-    for (let x = 0; x < width; x += 1) {
-      data[row + x] = fbm(x * stepX, vy, seed, periodX);
-    }
-  }
+  buildFbmGrid({
+    output: data,
+    width,
+    height,
+    stepX,
+    stepY,
+    yOffset: margin - originY,
+    seed,
+    periodX,
+    octaves: 3,
+  });
 
   // The flow is periodic on both axes, so it can drift in y forever without a
   // seam where the buffer wraps. It repeats after one buffer height, as the
@@ -147,28 +385,22 @@ export function build({
   const evolveStepX = evolvePeriod / width;
   const evolveStepY = evolvePeriodY / rows;
   const evolve = new Float32Array(width * rows);
-  let evolveMean = 0;
 
-  for (let y = 0; y < rows; y += 1) {
-    const row = y * width;
-    const vy = y * evolveStepY;
-    for (let x = 0; x < width; x += 1) {
-      const value = fbm(
-        x * evolveStepX,
-        vy,
-        seed + 7919,
-        evolvePeriod,
-        EVOLVE.octaves,
-        evolvePeriodY,
-      );
-      evolve[row + x] = value;
-      evolveMean += value;
-    }
-  }
+  const evolveMean = buildFbmGrid({
+    output: evolve,
+    width,
+    height: rows,
+    stepX: evolveStepX,
+    stepY: evolveStepY,
+    seed: seed + 7919,
+    periodX: evolvePeriod,
+    periodY: evolvePeriodY,
+    octaves: EVOLVE.octaves,
+    computeMean: true,
+  });
 
   // Centre it. Evolution should move coverage from one region to another, not
   // take white away from the sky as a whole.
-  evolveMean /= width * rows;
   for (let i = 0; i < evolve.length; i += 1) evolve[i] -= evolveMean;
 
   const layer = {
@@ -204,7 +436,7 @@ export function sampleField(field, x, y) {
 /** Read the evolution field, wrapped on both axes. */
 export function sampleEvolve(field, x, y) {
   const column = wrap(x, field.width);
-  const row = ((y % field.rows) + field.rows) % field.rows;
+  const row = wrap(y, field.rows);
   return field.evolve[row * field.width + column];
 }
 
@@ -231,11 +463,11 @@ function paintField(field, frame) {
   const evolveTilt = config.evolveTilt / 100;
   const gain = config.gain;
   const fallBase = config.falloff / 100;
-  const skyBias = (config.sky / 100 - 0.5) * 0.7;
+  const skyBias = (config.sky / 100 - 0.5) * SKY_BIAS_SCALE;
   const evolveBias = evolve * EVOLVE.amount;
 
-  const warpCells = (config.warp / 100) * 14;
-  const warpSpeed = (config.warpSpeed / 100) * 0.8;
+  const warpCells = (config.warp / 100) * WARP_CELLS_MAX;
+  const warpSpeed = (config.warpSpeed / 100) * WARP_SPEED_MAX;
   const drift = wrap(offset, width);
 
   // The evolution field keeps its own clock, and drifts on both axes so the
@@ -269,7 +501,7 @@ function paintField(field, frame) {
     const depth = rows > 1 ? y / (rows - 1) : 0;
     const falloffBias = fallBase * depth * 0.55;
     const sampleOffset =
-      drift + warpCells * Math.sin(y * 0.055 + time * warpSpeed);
+      drift + warpCells * Math.sin(y * WARP_ROW_FREQUENCY + time * warpSpeed);
     const whole = Math.floor(sampleOffset);
     const fraction = sampleOffset - whole;
     const inverse = 1 - fraction;
