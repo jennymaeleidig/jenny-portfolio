@@ -1,0 +1,36 @@
+name: Verify site
+description: Set up Node, install dependencies, check formatting and linting, install cmark-gfm, build, and test the site.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+        cache: npm
+
+    - name: Install Node dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Check formatting
+      shell: bash
+      run: npm run format:check
+
+    - name: Lint
+      shell: bash
+      run: npm run lint
+
+    - name: Install the markdown parser
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmark-gfm
+
+    - name: Build
+      shell: bash
+      run: npm run build
+
+    - name: Test
+      shell: bash
+      run: npm test
