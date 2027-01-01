@@ -29,7 +29,6 @@ clean() {
   rm -f $_DIST/index.html
   rm -rf $_DIST/page/
   rm -rf $_DIST/tag/
-  rm -rf /tmp/jenny*
 }
 
 function join_by { local IFS="$1"; shift; echo "$*"; }
@@ -85,7 +84,7 @@ function lock_add() {
   local slug=$1
   local fn_sum=$2
   local content_sum=$3
-  printf '%s %s %s\n' "$slug" "$fn_sum" "$content_sum" >> "$BLOG_LOCK"
+  printf '%s %s %s\n' "$slug" "$fn_sum" "$content_sum" >> "$BLOG_LOCK" || return 1
   LOCK_SLUGS+=("$slug")
   LOCK_FN_SUMS+=("$fn_sum")
   LOCK_CONTENT_SUMS+=("$content_sum")
@@ -110,15 +109,15 @@ function lock_update() {
   new_fn_sums+=("$fn_sum")
   new_content_sums+=("$content_sum")
 
+  {
+    for (( i=0; i<${#new_slugs[@]}; i++ )); do
+      printf '%s %s %s\n' "${new_slugs[i]}" "${new_fn_sums[i]}" "${new_content_sums[i]}"
+    done
+  } > "$BLOG_LOCK" || return 1
+
   LOCK_SLUGS=("${new_slugs[@]}")
   LOCK_FN_SUMS=("${new_fn_sums[@]}")
   LOCK_CONTENT_SUMS=("${new_content_sums[@]}")
-
-  {
-    for (( i=0; i<${#LOCK_SLUGS[@]}; i++ )); do
-      printf '%s %s %s\n' "${LOCK_SLUGS[i]}" "${LOCK_FN_SUMS[i]}" "${LOCK_CONTENT_SUMS[i]}"
-    done
-  } > "$BLOG_LOCK"
 }
 
 function get_total_post_count() {
