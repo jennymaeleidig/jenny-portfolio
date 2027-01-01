@@ -248,6 +248,127 @@ test("sampling the stored field wraps at the period", () => {
   );
 });
 
+test("buildField matches direct fbm evaluation bit-for-bit", () => {
+  const cases = [
+    {
+      name: "small grid without margin",
+      cols: 24,
+      rows: 12,
+      cellPx: 2,
+      scale: 150,
+      seed: 12,
+      margin: 0,
+    },
+    {
+      name: "margin with negative vy and default config",
+      cols: 60,
+      rows: 40,
+      cellPx: 2,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 35,
+    },
+    {
+      name: "tiny scale forcing multi-row lattice jumps",
+      cols: 32,
+      rows: 20,
+      cellPx: 4,
+      scale: 3,
+      evolveScale: 5,
+      seed: 97,
+      margin: 10,
+    },
+    {
+      name: "larger rectangular grid with alternate seed",
+      cols: 120,
+      rows: 80,
+      cellPx: 2,
+      scale: 210,
+      evolveScale: 380,
+      seed: 421,
+      margin: 18,
+    },
+    {
+      name: "baked originY and extraRows without margin",
+      cols: 48,
+      rows: 32,
+      cellPx: 2.5,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 0,
+      originY: -88,
+      extraRows: 1,
+    },
+  ];
+
+  for (const spec of cases) {
+    const field = buildField(spec);
+    const {
+      width,
+      height,
+      rows,
+      margin,
+      originY,
+      periodX,
+      evolvePeriod,
+      evolvePeriodY,
+      cellPx,
+      scale,
+      seed,
+    } = field;
+
+    const stepX = periodX / width;
+    const stepY = cellPx / scale;
+    const expectedData = new Float32Array(width * height);
+    for (let y = 0; y < height; y += 1) {
+      const row = y * width;
+      const vy = (y + originY - margin) * stepY;
+      for (let x = 0; x < width; x += 1) {
+        expectedData[row + x] = fbm(x * stepX, vy, seed, periodX);
+      }
+    }
+
+    assert.deepEqual(
+      new Uint32Array(field.data.buffer),
+      new Uint32Array(expectedData.buffer),
+      `${spec.name}: data buffer must be bit-identical to direct fbm`,
+    );
+
+    const evolveStepX = evolvePeriod / width;
+    const evolveStepY = evolvePeriodY / rows;
+    const expectedEvolve = new Float32Array(width * rows);
+    let expectedMean = 0;
+    for (let y = 0; y < rows; y += 1) {
+      const row = y * width;
+      const vy = y * evolveStepY;
+      for (let x = 0; x < width; x += 1) {
+        const value = fbm(
+          x * evolveStepX,
+          vy,
+          seed + 7919,
+          evolvePeriod,
+          2,
+          evolvePeriodY,
+        );
+        expectedEvolve[row + x] = value;
+        expectedMean += value;
+      }
+    }
+    expectedMean /= width * rows;
+    for (let i = 0; i < expectedEvolve.length; i += 1) {
+      expectedEvolve[i] -= expectedMean;
+    }
+
+    assert.deepEqual(
+      new Uint32Array(field.evolve.buffer),
+      new Uint32Array(expectedEvolve.buffer),
+      `${spec.name}: evolve buffer must be bit-identical to direct fbm`,
+    );
+  }
+});
+
 test("the quantiser only ever emits indices into the ramp", () => {
   const field = createField(fieldOptions);
   const pixels = renderFrame({ field });
