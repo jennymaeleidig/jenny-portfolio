@@ -7,24 +7,55 @@ render () {
   local title=$3
   local slug=$4
   local tags=$5
-  # Copy source file to a temp file
-  cp "$file" $SOURCE_TEMP_FILE
+  local post_date=$6
+  local post_date_rfc822=$7
 
-  # Delete the tagline from the temp file
-  $SED -i '/^tags\: .*/d' $SOURCE_TEMP_FILE
+  if [[ -z $post_date ]]; then
+    post_date=$(get_post_date "$file")
+  fi
+  if [[ -z $post_date_rfc822 ]]; then
+    post_date_rfc822=$(get_post_date_rfc822 "$file")
+  fi
+
+  # Copy source file to temp file while stripping tags: lines
+  local line
+  {
+    while IFS= read -r line || [[ -n $line ]]; do
+      [[ $line == "tags: "* ]] && continue
+      printf '%s\n' "$line"
+    done < "$file"
+  } > "$SOURCE_TEMP_FILE"
 
   # Run markdown interpreter
   eval "$MARKDOWN_COMMAND $SOURCE_TEMP_FILE > $RENDER_TEMP_FILE"
 
-  # Delete the tag
-  $SED -i 's/<h1.*>.*<\/h1>//' $RENDER_TEMP_FILE
+  # Read rendered HTML while deleting <h1.*>.*</h1>
+  local post_contents=""
+  local has_content=0
+  local prefix suffix
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == *"<h1"*">"*"</h1>"* ]]; then
+      prefix=${line%%"<h1"*}
+      suffix=${line##*"</h1>"}
+      line="${prefix}${suffix}"
+    fi
+    if (( has_content )); then
+      post_contents+=$'\n'"$line"
+    else
+      post_contents=$line
+      has_content=1
+    fi
+  done < "$RENDER_TEMP_FILE"
+  while [[ $post_contents == *$'\n' ]]; do
+    post_contents=${post_contents%$'\n'}
+  done
 
   # Push variables to template file
   POST_TITLE=$title \
     POST_URL="/post/$slug.html" \
-    POST_DATE=$(get_post_date "$file") \
-    POST_DATE_RFC822=$(get_post_date_rfc822 "$file") \
-    POST_CONTENTS=$(cat $RENDER_TEMP_FILE) \
+    POST_DATE=$post_date \
+    POST_DATE_RFC822=$post_date_rfc822 \
+    POST_CONTENTS=$post_contents \
     BLOG_HOST=$BLOG_HOST \
     BLOG_TITLE=$BLOG_TITLE \
     TAGS=$tags \
@@ -40,9 +71,15 @@ index_insert () {
   local total_page_count=$5
   local post_index=$6
   local page=$7
+  local post_date=$8
+  local post_date_rfc822=$9
 
-  local post_date=$(get_post_date "$file")
-  local post_date_rfc822=$(get_post_date_rfc822 "$file")
+  if [[ -z $post_date ]]; then
+    post_date=$(get_post_date "$file")
+  fi
+  if [[ -z $post_date_rfc822 ]]; then
+    post_date_rfc822=$(get_post_date_rfc822 "$file")
+  fi
   local is_page_new=$(( $post_index % $POSTS_PER_PAGE ))
   local url_prefix=""
   local root="./.."
@@ -53,8 +90,12 @@ index_insert () {
     root="."
   fi
 
+  local dq='"'
+  local esc_dq='\"'
+  local escaped_title=${title//$dq/$esc_dq}
+
   # Create the export line for the index.sh template
-  IndexList+=("POST_URL=\"$url_prefix/post/$slug.html\" POST_TITLE=\"$(echo $title | sed 's#\"#\\\"#')\" POST_DATE=\"$post_date\" POST_DATE_RFC822=\"$post_date_rfc822\" TAGNAME=\"$_TAGNAME\"")
+  IndexList+=("POST_URL=\"$url_prefix/post/$slug.html\" POST_TITLE=\"$escaped_title\" POST_DATE=\"$post_date\" POST_DATE_RFC822=\"$post_date_rfc822\" TAGNAME=\"$_TAGNAME\"")
 
   # Create page when we have enough for a page
   # Or when we don't have any more
