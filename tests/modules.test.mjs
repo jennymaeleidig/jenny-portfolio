@@ -1683,6 +1683,47 @@ test("page_open emits standard /assets/ links even when ASSET_BASE or STYLESHEET
   assert.doesNotMatch(page, /\/custom-assets/);
 });
 
+test("a page head emits modulepreload links under /assets/ for the shared static modules only", () => {
+  const expected = [
+    "nav.js",
+    "sky-birds.mjs",
+    "sky-config.mjs",
+    "sky-core.mjs",
+    "sky-field.mjs",
+    "sky-stars.mjs",
+    "sky-tone.mjs",
+    "sky.js",
+    "theme-core.mjs",
+    "theme.js",
+    "wheel-core.mjs",
+  ];
+
+  const defaultPage = pageHead(`page_open "Home" home "Tagline" / true`);
+  const defaultHead = defaultPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const defaultPreloads = [
+    ...defaultHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...defaultPreloads].sort(), expected);
+
+  const leversPage = pageHead(`page_open "Home" home "Tagline" / true`, {
+    SKY_LEVERS: "1",
+  });
+  const leversHead = leversPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const leversPreloads = [
+    ...leversHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...leversPreloads].sort(), expected);
+  assert.doesNotMatch(
+    leversHead,
+    /sky-levers\.mjs|sky-renderer\.mjs|sky-webgl\.mjs/,
+    "head never preloads lazy renderers or dev levers",
+  );
+});
+
 function envWithoutSiteHost(extra = {}) {
   const env = { ...process.env, ...extra };
   delete env.SITE_HOST;

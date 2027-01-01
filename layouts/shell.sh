@@ -134,6 +134,17 @@ EOF
     <link rel="preload" href="/assets/fonts/CommitMonoV143-VF.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/assets/reset.css">
     <link rel="stylesheet" href="/assets/site.css">
+    <link rel="modulepreload" href="/assets/sky.js">
+    <link rel="modulepreload" href="/assets/theme.js">
+    <link rel="modulepreload" href="/assets/nav.js">
+    <link rel="modulepreload" href="/assets/sky-core.mjs">
+    <link rel="modulepreload" href="/assets/theme-core.mjs">
+    <link rel="modulepreload" href="/assets/wheel-core.mjs">
+    <link rel="modulepreload" href="/assets/sky-config.mjs">
+    <link rel="modulepreload" href="/assets/sky-field.mjs">
+    <link rel="modulepreload" href="/assets/sky-birds.mjs">
+    <link rel="modulepreload" href="/assets/sky-stars.mjs">
+    <link rel="modulepreload" href="/assets/sky-tone.mjs">
   </head>
   <body$(sky_levers_attr)>
 EOF
