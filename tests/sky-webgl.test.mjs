@@ -8,12 +8,12 @@ import {
   BIRD_INK,
   SKY_DEFAULTS,
   STAR_DIM,
-  STAR_THRESHOLDS,
   STAR_TINTS,
   createScene,
   rampAt,
   thresholds,
 } from "../assets/sky-core.mjs";
+import { STAR_THRESHOLDS } from "../assets/sky-stars.mjs";
 import { createWebglRenderer } from "../assets/sky-webgl.mjs";
 
 const TAU = Math.PI * 2;
