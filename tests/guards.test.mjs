@@ -74,7 +74,7 @@ colour: blue
   );
 });
 
-test("the build fails on a filename jenny would eval unsafely", () => {
+test("the build fails on a filename outside ^[a-z0-9-]+$", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-filename-"));
   const dist = mkdtempSync(join(tmpdir(), "portfolio-filename-dist-"));
   writeProject(
