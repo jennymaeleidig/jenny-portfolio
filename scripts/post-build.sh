@@ -140,25 +140,136 @@ if [[ ${SKY_LEVERS:-} != 1 ]]; then
   rm -f "$DIST/assets/sky-levers.mjs"
 fi
 
+# Determine the maximum number of concurrent layout workers. Honors
+# POST_BUILD_JOBS when set (validating it is a positive integer) and otherwise
+# falls back to nproc, sysctl, getconf, or 4.
+resolve_post_build_jobs() {
+  local jobs=${POST_BUILD_JOBS:-}
+  if [[ -n $jobs ]]; then
+    if [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
+      echo "error: POST_BUILD_JOBS must be a positive integer, got '$jobs'" >&2
+      return 1
+    fi
+    printf '%s\n' "$jobs"
+    return 0
+  fi
+
+  if command -v nproc >/dev/null 2>&1; then
+    jobs=$(nproc 2>/dev/null || true)
+  fi
+  if [[ ! $jobs =~ ^[1-9][0-9]*$ ]] && command -v sysctl >/dev/null 2>&1; then
+    jobs=$(sysctl -n hw.ncpu 2>/dev/null || true)
+  fi
+  if [[ ! $jobs =~ ^[1-9][0-9]*$ ]] && command -v getconf >/dev/null 2>&1; then
+    jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)
+  fi
+  if [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
+    jobs=4
+  fi
+  printf '%s\n' "$jobs"
+}
+
+max_jobs=$(resolve_post_build_jobs) || exit 1
+
+worker_log_dir=$(mktemp -d "${TMPDIR:-/tmp}/post-build-logs.XXXXXX")
+active_pids=()
+all_logs=()
+layout_failed=0
+
+cleanup_worker_logs() {
+  local i
+  for ((i = 0; i < ${#active_pids[@]}; i++)); do
+    wait "${active_pids[i]}" 2>/dev/null || true
+  done
+  rm -rf "$worker_log_dir"
+}
+trap cleanup_worker_logs EXIT
+
+wait_oldest_layout_worker() {
+  local pid=${active_pids[0]}
+  local -a remaining=()
+  local i
+  for ((i = 1; i < ${#active_pids[@]}; i++)); do
+    remaining+=("${active_pids[i]}")
+  done
+  active_pids=()
+  for ((i = 0; i < ${#remaining[@]}; i++)); do
+    active_pids+=("${remaining[i]}")
+  done
+  if ! wait "$pid"; then
+    layout_failed=1
+  fi
+}
+
+drain_layout_workers() {
+  local i
+  for ((i = 0; i < ${#active_pids[@]}; i++)); do
+    if ! wait "${active_pids[i]}"; then
+      layout_failed=1
+    fi
+  done
+  active_pids=()
+}
+
+replay_layout_logs() {
+  local i log_file
+  for ((i = 0; i < ${#all_logs[@]}; i++)); do
+    log_file=${all_logs[i]}
+    if [[ -s $log_file ]]; then
+      cat "$log_file" >&2
+    fi
+  done
+}
+
 # One route table drives both jobs: a layout route is rendered here, and a
 # project route is the page jenny already rendered, moved to the address the
 # record names. An article has no page, so it has no route to move.
 routes=$(route_records kind address output indexable layout argument source) || exit 1
+route_index=0
 while IFS=$'\037' read -r kind address output indexable layout argument source; do
   [[ -n $kind ]] || continue
   case $kind in
-    layout) render_route "$address" "$output" "$layout" "$argument" "$indexable" ;;
+    layout)
+      if ! assert_output_within_dist "$output"; then
+        drain_layout_workers
+        replay_layout_logs
+        exit 1
+      fi
+      mkdir -p "$(dirname -- "$output")"
+      log_file="$worker_log_dir/$route_index.err"
+      route_index=$((route_index + 1))
+      (
+        render_route "$address" "$output" "$layout" "$argument" "$indexable"
+      ) 2> "$log_file" &
+      active_pids+=("$!")
+      all_logs+=("$log_file")
+      if ((${#active_pids[@]} >= max_jobs)); then
+        wait_oldest_layout_worker
+      fi
+      ;;
     project)
       if [[ ! -s $source ]]; then
+        drain_layout_workers
+        replay_layout_logs
         echo "error: jenny did not emit a page for $address" >&2
         exit 1
       fi
-      assert_output_within_dist "$output" || exit 1
-      mkdir -p "$(dirname "$output")"
+      if ! assert_output_within_dist "$output"; then
+        drain_layout_workers
+        replay_layout_logs
+        exit 1
+      fi
+      mkdir -p "$(dirname -- "$output")"
       mv "$source" "$output"
       ;;
   esac
 done <<< "$routes"
+
+drain_layout_workers
+replay_layout_logs
+if ((layout_failed)); then
+  exit 1
+fi
 
 # Discard the route trees the route table did not claim.
 rm -rf "$DIST/post" "$DIST/page" "$DIST/tag"
