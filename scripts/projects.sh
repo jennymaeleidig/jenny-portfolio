@@ -66,30 +66,120 @@ project_field_value() {
 # with the unit separator. A caller names what it prints; it never learns the
 # sidecar's shape.
 project_records() {
-  local -a fields=("$@")
-  local field meta
-  for field in "${fields[@]}"; do
-    project_known_field "$field" || return 1
+  local -a cols=()
+  local field
+  for field in "$@"; do
+    case $field in
+      slug) cols+=(0) ;;
+      title) cols+=(1) ;;
+      blurb) cols+=(2) ;;
+      blurb_text) cols+=(3) ;;
+      year) cols+=(4) ;;
+      status) cols+=(5) ;;
+      category) cols+=(6) ;;
+      cover) cols+=(7) ;;
+      order) cols+=(8) ;;
+      publication) cols+=(9) ;;
+      featured) cols+=(10) ;;
+      publishable) cols+=(11) ;;
+      *)
+        project_known_field "$field" || return 1
+        ;;
+    esac
   done
 
+  local n_cols=${#cols[@]}
+  ((n_cols > 0)) || return 0
+
+  local had_nullglob=0
+  shopt -q nullglob && had_nullglob=1
   shopt -s nullglob
-  for meta in "$META_DIR"/*.sh; do
-    (
-      # shellcheck source=/dev/null
-      source "$meta"
-      local pinned=1 order=0
-      if [[ -n ${META_ORDER:-} ]]; then
-        pinned=0
-        order=$META_ORDER
+  local -a metas=("$META_DIR"/*.sh)
+  ((had_nullglob)) || shopt -u nullglob
+
+  ((${#metas[@]} > 0)) || return 0
+
+  local index="$META_DIR/.catalogue.usv"
+  local use_index=0 meta
+  if [[ -f $index ]]; then
+    use_index=1
+    for meta in "${metas[@]}"; do
+      if [[ $meta -nt $index ]]; then
+        use_index=0
+        break
       fi
-      printf '%s\t%s\t%s\t%s' \
-        "$pinned" "$order" "${META_YEAR:-}" "${META_SLUG:-}"
-      printf '\t'
-      for field in "${fields[@]}"; do
-        printf '\037%s' "$(project_field_value "$field")"
+    done
+  fi
+
+  local sep=$'\037' line i
+  local -a row
+
+  if ((use_index)); then
+    while IFS=$'\037' read -r -a row; do
+      ((${#row[@]} > 0)) || continue
+      line=${row[${cols[0]}]:-}
+      for ((i = 1; i < n_cols; i++)); do
+        line+="${sep}${row[${cols[i]}]:-}"
       done
-      printf '\n'
+      printf '%s\n' "$line"
+    done < "$index"
+    return 0
+  fi
+
+  # Fallback when the staged index is missing or older than any sidecar:
+  # source each sidecar in-process with local META_* variables, project fields
+  # directly without per-field subshells, and sort once.
+  local META_SLUG META_TITLE META_BLURB META_BLURB_TEXT META_YEAR META_STATUS
+  local META_CATEGORY META_COVER META_ORDER META_PUBLICATION META_FEATURED
+  # shellcheck disable=SC2034 # localized so sourcing sidecars does not leak into caller scope
+  local -a META_TAGS META_LINKS
+  local pinned sort_order publishable
+
+  for meta in "${metas[@]}"; do
+    META_SLUG=
+    META_TITLE=
+    META_BLURB=
+    META_BLURB_TEXT=
+    META_YEAR=
+    META_STATUS=
+    META_CATEGORY=
+    META_COVER=
+    META_ORDER=
+    META_PUBLICATION=
+    META_FEATURED=
+    # shellcheck source=/dev/null
+    source "$meta"
+    pinned=1
+    sort_order=0
+    if [[ -n $META_ORDER ]]; then
+      pinned=0
+      sort_order=$META_ORDER
+    fi
+    if [[ $META_CATEGORY == articles ]]; then
+      publishable=false
+    else
+      publishable=true
+    fi
+    row=(
+      "$META_SLUG"
+      "$META_TITLE"
+      "$META_BLURB"
+      "$META_BLURB_TEXT"
+      "$META_YEAR"
+      "$META_STATUS"
+      "$META_CATEGORY"
+      "$META_COVER"
+      "$META_ORDER"
+      "$META_PUBLICATION"
+      "$META_FEATURED"
+      "$publishable"
     )
+    line=${row[${cols[0]}]:-}
+    for ((i = 1; i < n_cols; i++)); do
+      line+="${sep}${row[${cols[i]}]:-}"
+    done
+    printf '%s\t%s\t%s\t%s\t\037%s\n' \
+      "$pinned" "$sort_order" "$META_YEAR" "$META_SLUG" "$line"
   done | LC_ALL=C sort -t $'\t' -k1,1n -k2,2n -k3,3nr -k4,4 | cut -f5- | sed $'s/^\037//'
 }
 

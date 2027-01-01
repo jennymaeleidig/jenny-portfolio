@@ -74,7 +74,9 @@ date_label() {
   case $1 in
     "" | present | Present) printf 'Present' ;;
     [0-9][0-9][0-9][0-9]) printf '%s' "$1" ;;
-    [0-9][0-9][0-9][0-9]-[0-9][0-9]) printf '%s %s' "$(month_label "$1")" "${1%%-*}" ;;
+    [0-9][0-9][0-9][0-9]-0[1-9] | [0-9][0-9][0-9][0-9]-1[0-2])
+      printf '%s %s' "$(month_label "$1")" "${1%%-*}"
+      ;;
     *) printf '%s' "$1" ;;
   esac
 }
@@ -98,24 +100,52 @@ career_check_field() {
 # One role's declared fields, read once.
 career_role_row() {
   local file=$1 identity=$2
-  local group='' title='' location='' start='' end='' key value scalars
+  local group='' title='' location='' start='' end='' kind key value extra records
   career_check_field "$file" file "$file" || return 1
-  scalars=$(frontmatter_scalars "$file") || return 1
-  if [[ -n $scalars ]]; then
-    while IFS=$'\t' read -r key value; do
-      career_check_field "$file" "$key" "$value" || return 1
-      case $key in
-        "$identity") group=$value ;;
-        title) title=$value ;;
-        location) location=$value ;;
-        start) start=$value ;;
-        end) end=$value ;;
+  records=$(frontmatter_records "$file") || return 1
+  if [[ -n $records ]]; then
+    while IFS=$'\t' read -r kind key value extra; do
+      case $kind in
+        scalar)
+          if [[ -n $extra ]]; then
+            echo "error: $file: career field '$key' contains a forbidden control character" >&2
+            return 1
+          fi
+          career_check_field "$file" "$key" "$value" || return 1
+          case $key in
+            "$identity") group=$value ;;
+            title) title=$value ;;
+            location) location=$value ;;
+            start) start=$value ;;
+            end) end=$value ;;
+            *)
+              echo "error: $file: unknown career field '$key'" >&2
+              return 1
+              ;;
+          esac
+          ;;
+        item | link)
+          echo "error: $file: unexpected list under '$key'" >&2
+          return 1
+          ;;
+        pair)
+          echo "error: $file: unexpected mapping under '$key'" >&2
+          return 1
+          ;;
+        invalid)
+          if has_control_chars "$key" || [[ -n $value || -n $extra ]]; then
+            echo "error: $file: frontmatter line cannot contain control characters" >&2
+          else
+            echo "error: $file: cannot parse frontmatter line: $key" >&2
+          fi
+          return 1
+          ;;
         *)
-          echo "error: $file: unknown career field '$key'" >&2
+          echo "error: $file: unexpected frontmatter record '$kind'" >&2
           return 1
           ;;
       esac
-    done <<< "$scalars"
+    done <<< "$records"
   fi
   printf '%s\037%s\037%s\037%s\037%s\037%s\n' \
     "$group" "$title" "$location" "$start" "$end" "$file"
@@ -166,24 +196,52 @@ career_role_records() {
 # One qualification's declared fields, read once.
 career_education_row() {
   local file=$1
-  local institution='' location='' degree='' start='' end='' note='' key value scalars
-  scalars=$(frontmatter_scalars "$file") || return 1
-  if [[ -n $scalars ]]; then
-    while IFS=$'\t' read -r key value; do
-      career_check_field "$file" "$key" "$value" || return 1
-      case $key in
-        institution) institution=$value ;;
-        location) location=$value ;;
-        degree) degree=$value ;;
-        start) start=$value ;;
-        end) end=$value ;;
-        note) note=$value ;;
+  local institution='' location='' degree='' start='' end='' note='' kind key value extra records
+  records=$(frontmatter_records "$file") || return 1
+  if [[ -n $records ]]; then
+    while IFS=$'\t' read -r kind key value extra; do
+      case $kind in
+        scalar)
+          if [[ -n $extra ]]; then
+            echo "error: $file: career field '$key' contains a forbidden control character" >&2
+            return 1
+          fi
+          career_check_field "$file" "$key" "$value" || return 1
+          case $key in
+            institution) institution=$value ;;
+            location) location=$value ;;
+            degree) degree=$value ;;
+            start) start=$value ;;
+            end) end=$value ;;
+            note) note=$value ;;
+            *)
+              echo "error: $file: unknown career field '$key'" >&2
+              return 1
+              ;;
+          esac
+          ;;
+        item | link)
+          echo "error: $file: unexpected list under '$key'" >&2
+          return 1
+          ;;
+        pair)
+          echo "error: $file: unexpected mapping under '$key'" >&2
+          return 1
+          ;;
+        invalid)
+          if has_control_chars "$key" || [[ -n $value || -n $extra ]]; then
+            echo "error: $file: frontmatter line cannot contain control characters" >&2
+          else
+            echo "error: $file: cannot parse frontmatter line: $key" >&2
+          fi
+          return 1
+          ;;
         *)
-          echo "error: $file: unknown career field '$key'" >&2
+          echo "error: $file: unexpected frontmatter record '$kind'" >&2
           return 1
           ;;
       esac
-    done <<< "$scalars"
+    done <<< "$records"
   fi
   printf '%s\037%s\037%s\037%s\037%s\037%s\n' \
     "$institution" "$location" "$degree" "$start" "$end" "$note"

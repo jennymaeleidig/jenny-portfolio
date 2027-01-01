@@ -26,9 +26,6 @@ fi
 
 rows=$(
   while IFS=$'\037' read -r href title blurb row_category year; do
-    if [[ -n $category && $row_category != "$category" ]]; then
-      continue
-    fi
     printf '            <tr>\n'
     printf '              <td class="catalogue-title"><a href="%s">%s</a></td>\n' \
       "$(html_escape "$href")" "$(html_escape "$title")"
@@ -39,7 +36,7 @@ rows=$(
     fi
     printf '              <td class="meta">%s</td>\n' "$(html_escape "$year")"
     printf '            </tr>\n'
-  done < <(project_row_records href title blurb category year)
+  done < <(project_row_records --category "$category" href title blurb category year)
 )
 
 tabs=$(tab_bar projects) || exit 1
