@@ -58,7 +58,16 @@ npm run lint      # report findings
 npm run lint:fix  # apply fixes
 ```
 
-Husky runs ESLint and Prettier through lint-staged on commit.
+### Git hooks
+
+`npm install` activates Husky through the `prepare` script in `package.json`:
+
+- `.husky/pre-commit` runs `npx lint-staged` (ESLint and Prettier on staged
+  files) and `make build` on commit.
+- `.husky/pre-push` runs `make test` on push.
+
+Because these hooks build and test the site, committing and pushing require the
+local build dependencies and Node.js version listed above.
 
 ### Theme
 
