@@ -14,9 +14,11 @@
 #
 #   address, output, indexable, kind, layout, argument, source
 #
-# `indexable=false` means the page claims no canonical URL and does not appear
-# in the sitemap (the 404). `kind` is `layout` for a page rendered through a
-# layout, or `project` for a page jenny rendered and the build relocates.
+# `indexable=false` excludes a route from the sitemap and means it claims no
+# canonical URL of its own: the 404 omits a canonical link, while a redirect
+# points its canonical link at the target address. `kind` is `layout` for a
+# page rendered through a layout, or `project` for a page jenny rendered and
+# the build relocates.
 
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/projects.sh"
