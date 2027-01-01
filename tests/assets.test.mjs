@@ -571,13 +571,18 @@ describe("built site", () => {
     );
     assert.match(
       siteCss,
-      /\.wheel-notch\s*\{[^}]*background:\s*var\(--notch-color\)[^}]*backface-visibility:\s*hidden/s,
-      "each notch takes a palette colour and hides its back face",
+      /\.wheel-notch\s*\{[^}]*background:\s*var\(--notch-color\)[^}]*backface-visibility:\s*hidden[^}]*will-change:\s*transform,\s*opacity/s,
+      "each notch takes a palette colour, hides its back face, and promotes transform and opacity",
     );
-    assert.match(
+    assert.doesNotMatch(
       siteCss,
-      /\.wheel-notch::before\s*\{[^}]*inset:\s*0 calc\(var\(--bleed\) \* -1\)[^}]*background:\s*inherit/s,
-      "the hairline bleed grows the notch and inherits its colour",
+      /\.wheel-notch::before/,
+      "the hairline bleed is composited with scaleX, not a pseudo-element",
+    );
+    assert.doesNotMatch(
+      siteCss,
+      /--bleed/,
+      "the wheel no longer drives layout through --bleed",
     );
 
     const forbidden = [
@@ -596,7 +601,6 @@ describe("built site", () => {
       ".wheel-viewport",
       ".wheel-stage",
       ".wheel-notch",
-      ".wheel-notch::before",
     ]) {
       const start = siteCss.indexOf(`${selector} {`);
       assert.ok(start >= 0, `${selector} is styled`);
