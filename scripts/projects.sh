@@ -142,8 +142,6 @@ project_records() {
     META_ORDER=
     META_PUBLICATION=
     META_FEATURED=
-    META_TAGS=()
-    META_LINKS=()
     # shellcheck source=/dev/null
     source "$meta"
     pinned=1
