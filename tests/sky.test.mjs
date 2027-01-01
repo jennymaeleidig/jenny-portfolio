@@ -1593,3 +1593,78 @@ test("copy values pins the shipped seeds, not the live visit", () => {
   assert.match(text, /^ {2}birdSeed: 19,$/m);
   assert.doesNotMatch(text, /987654|123456/, "the live seeds do not leak");
 });
+
+test("createScene with pannable: false allocates exact rows and matches pannable: true pixel-for-pixel", () => {
+  const cols = 48;
+  const rows = 32;
+
+  for (const cellPx of [1, 2, 4, 1.5, 2.5, 3, 4 / 3]) {
+    const pannable = createScene({
+      config: SKY_DEFAULTS,
+      cols,
+      rows,
+      cellPx,
+      pannable: true,
+    });
+    const baked = createScene({
+      config: SKY_DEFAULTS,
+      cols,
+      rows,
+      cellPx,
+      pannable: false,
+    });
+
+    const rawOffset = SKY_DEFAULTS.offsetY / cellPx;
+    const expectedExtra = Number.isInteger(rawOffset) ? 0 : 1;
+
+    assert.equal(baked.field.margin, 0, `cellPx ${cellPx} has no margin`);
+    assert.equal(
+      baked.field.rows,
+      rows,
+      `cellPx ${cellPx} preserves visible rows`,
+    );
+    assert.equal(
+      baked.field.height,
+      rows + expectedExtra,
+      `cellPx ${cellPx} allocates ${rows + expectedExtra} rows`,
+    );
+    assert.equal(
+      baked.field.originY,
+      Math.floor(rawOffset),
+      `cellPx ${cellPx} bakes integer originY`,
+    );
+    assert.equal(
+      baked.offsetY,
+      rawOffset - Math.floor(rawOffset),
+      `cellPx ${cellPx} keeps only fractional remainder`,
+    );
+
+    for (const state of [
+      { time: 0, offset: 0, dark: false },
+      { time: 4.2, offset: 11.5, dark: true },
+    ]) {
+      const expected = renderFrame({
+        field: pannable.field,
+        config: SKY_DEFAULTS,
+        offsetY: pannable.offsetY,
+        starLayer: pannable.starLayer,
+        birdLayer: pannable.birdLayer,
+        ...state,
+      });
+      const actual = renderFrame({
+        field: baked.field,
+        config: SKY_DEFAULTS,
+        offsetY: baked.offsetY,
+        starLayer: baked.starLayer,
+        birdLayer: baked.birdLayer,
+        ...state,
+      });
+
+      assert.deepEqual(
+        [...actual],
+        [...expected],
+        `cellPx ${cellPx} dark=${state.dark} renders pixel-identically`,
+      );
+    }
+  }
+});
