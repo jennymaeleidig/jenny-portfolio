@@ -278,3 +278,12 @@ image_dimensions() {
       ;;
   esac
 }
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  set -euo pipefail
+  (($# == 1)) || {
+    echo "usage: image.sh <file>" >&2
+    exit 2
+  }
+  image_dimensions "$1"
+fi

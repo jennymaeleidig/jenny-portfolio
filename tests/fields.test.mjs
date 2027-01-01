@@ -365,18 +365,9 @@ test("image_dimensions extracts width and height from PNG, JPEG, WebP, and SVG h
   // Invalid non-image file
   writeFileSync(join(dir, "invalid.txt"), "not an image\n");
 
+  const imageScript = join(root, "scripts", "image.sh");
   const readDims = (filename) =>
-    spawnSync(
-      "bash",
-      [
-        "-c",
-        'set -euo pipefail; source "$1"; image_dimensions "$2"',
-        "_",
-        join(root, "scripts", "image.sh"),
-        join(dir, filename),
-      ],
-      { encoding: "utf8" },
-    );
+    spawnSync(imageScript, [join(dir, filename)], { encoding: "utf8" });
 
   for (const [filename, expected] of [
     ["sample.png", "320 240"],

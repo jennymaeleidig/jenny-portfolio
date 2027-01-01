@@ -789,23 +789,15 @@ test("committed project covers stay within the 1344px width cap and byte budgets
     .sort();
   assert.ok(covers.length > 0, "committed project covers exist");
 
+  const imageScript = join(root, "scripts", "image.sh");
+
   let totalBytes = 0;
   for (const file of covers) {
     const rel = relative(root, file);
     const bytes = statSync(file).size;
     totalBytes += bytes;
 
-    const dims = spawnSync(
-      "bash",
-      [
-        "-c",
-        'set -euo pipefail; source "$1"; image_dimensions "$2"',
-        "_",
-        join(root, "scripts", "image.sh"),
-        file,
-      ],
-      { encoding: "utf8" },
-    );
+    const dims = spawnSync(imageScript, [file], { encoding: "utf8" });
     assert.equal(dims.status, 0, `${rel} dimensions are readable`);
     const [width, height] = dims.stdout.trim().split(/\s+/).map(Number);
     assert.ok(
