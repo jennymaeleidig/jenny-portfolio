@@ -22,7 +22,7 @@ export const root = resolve(
 );
 export const buildScript = join(root, "scripts", "build.sh");
 
-export const SKY_TOKENS = ["sky-1", "sky-2", "sky-3", "sky-4"];
+const SKY_TOKENS = ["sky-1", "sky-2", "sky-3", "sky-4"];
 export const TOKENS = [
   "paper",
   "ink",
@@ -39,7 +39,7 @@ export const NOTCH_TOKENS = ["ink", "accent", "accent-bright", ...SKY_TOKENS];
 // real content: what a test asserts never depends on what Jenny has written
 // this week. Each test that cares writes its own projects into a temp
 // directory and passes them as CONTENT_DIR.
-export const fixtureSite = join(root, "tests", "fixtures", "site");
+const fixtureSite = join(root, "tests", "fixtures", "site");
 export const FIXTURE_ENV = {
   CONTENT_DIR: join(fixtureSite, "projects"),
   CAREER_DIR: join(fixtureSite, "career"),
@@ -117,7 +117,7 @@ export const CAREER_SECTIONS = [
   "skills",
 ];
 
-export function filters(html) {
+function filters(html) {
   return (
     html.match(
       /<nav aria-label="(?:Categories|Career sections)">([\s\S]*?)<\/nav>/,
@@ -157,12 +157,12 @@ export function walk(dir) {
   });
 }
 
-export function channel(value) {
+function channel(value) {
   const c = value / 255;
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
-export function luminance(hex) {
+function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map((index) =>
     parseInt(hex.slice(index, index + 2), 16),
   );

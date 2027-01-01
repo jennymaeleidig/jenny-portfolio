@@ -91,7 +91,7 @@ function encodePng(cols, rows, rgb) {
 }
 
 /** The poster's frame, hash and embedded PNG. Pure and deterministic. */
-export function posterArtifact(theme = LIGHT) {
+function posterArtifact(theme = LIGHT) {
   const dark = isDark(theme);
   const { cols, rows, cellPx } = POSTER;
   // The canvas carries sky above and below the window so the lift can pan;
@@ -133,7 +133,7 @@ export function posterHash(theme = LIGHT) {
   return posterArtifact(theme).hash;
 }
 
-export function posterSvg(theme = LIGHT) {
+function posterSvg(theme = LIGHT) {
   const { cols, rows, cellPx, hash, png } = posterArtifact(theme);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols} ${rows}" width="${cols * cellPx}" height="${rows * cellPx}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
