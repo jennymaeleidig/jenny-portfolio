@@ -19,9 +19,8 @@
 
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
+import { join, resolve } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 
 import { DARK, LIGHT, isDark } from "../assets/theme-core.mjs";
 import {
@@ -31,28 +30,13 @@ import {
   renderFrame,
 } from "../assets/sky-core.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(import.meta.dirname, "..");
 
 /** The frame the canvas draws at the shipped cell size: a 1440x900 viewport. */
 const POSTER_FRAME = { width: 1440, height: 900, cell: SKY_DEFAULTS.cell };
 
 /** The poster's grid, derived the way the canvas derives its own. */
 export const POSTER = Object.freeze(frameLayout(POSTER_FRAME));
-
-const CRC_TABLE = new Uint32Array(256);
-for (let n = 0; n < 256; n += 1) {
-  let value = n;
-  for (let bit = 0; bit < 8; bit += 1) {
-    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-  }
-  CRC_TABLE[n] = value >>> 0;
-}
-
-function crc32(buffer) {
-  let crc = 0xffffffff;
-  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
 
 function chunk(type, data) {
   const length = Buffer.alloc(4);
@@ -143,10 +127,7 @@ export function posterSvg(theme = LIGHT) {
 `;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   for (const [theme, file] of [
     [LIGHT, "sky-poster.svg"],
     [DARK, "sky-poster-dark.svg"],

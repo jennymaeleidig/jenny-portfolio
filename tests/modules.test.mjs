@@ -10,12 +10,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 
 // The shell modules are tested through the same interface a layout crosses:
 // source the module, call the accessor, read the output.
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(import.meta.dirname, "..");
 const lib = join(root, "scripts", "lib.sh");
 const identity = join(root, "scripts", "identity.sh");
 const projects = join(root, "scripts", "projects.sh");

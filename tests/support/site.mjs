@@ -11,16 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, relative, resolve } from "node:path";
 
 import { POSTER, posterHash } from "../../scripts/sky-poster.mjs";
 
-export const root = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-);
+export const root = resolve(import.meta.dirname, "..", "..");
 export const buildScript = join(root, "scripts", "build.sh");
 
 export const SKY_TOKENS = ["sky-1", "sky-2", "sky-3", "sky-4"];
