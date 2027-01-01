@@ -12,9 +12,9 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SITE_ROOT/scripts/routes.sh"
 
-site_host=${SITE_HOST:-${BLOG_HOST:-}}
+site_host=${SITE_HOST:-}
 if [[ -z $site_host ]]; then
-  echo "error: SITE_HOST or BLOG_HOST is required to write the sitemap" >&2
+  echo "error: SITE_HOST is required to write the sitemap" >&2
   exit 1
 fi
 site_host=${site_host%/}

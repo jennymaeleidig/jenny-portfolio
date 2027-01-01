@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: hardware
-cover: /assets/projects/akg-k701-cable-mod/cover.jpg
+cover: /assets/projects/akg-k701-cable-mod/cover.webp
 tags:
   - headphones
   - akg k701

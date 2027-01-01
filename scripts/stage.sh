@@ -108,9 +108,18 @@ for file in "$content_dir"/*.md; do
     *) fail "$name" "'featured' must be true or false" ;;
   esac
 
+  cover_width=
+  cover_height=
   if [[ -n $cover ]]; then
     if ! validate_site_asset_path "$site_root" "$cover"; then
       fail "$name" "'cover' must be an existing file inside /assets/: $cover"
+    fi
+    if [[ -n $site_root ]]; then
+      cover_dims=$(image_dimensions "$site_root$cover") || fail "$name" "cannot read image dimensions for 'cover': $cover"
+      read -r cover_width cover_height <<< "$cover_dims"
+      if [[ ! $cover_width =~ ^[1-9][0-9]*$ || ! $cover_height =~ ^[1-9][0-9]*$ ]]; then
+        fail "$name" "cannot read image dimensions for 'cover': $cover"
+      fi
     fi
   fi
 
@@ -158,6 +167,8 @@ for file in "$content_dir"/*.md; do
     printf 'META_STATUS=%s\n' "$(shell_quote "$status")"
     printf 'META_CATEGORY=%s\n' "$(shell_quote "$category")"
     printf 'META_COVER=%s\n' "$(shell_quote "$cover")"
+    printf 'META_COVER_WIDTH=%s\n' "$(shell_quote "$cover_width")"
+    printf 'META_COVER_HEIGHT=%s\n' "$(shell_quote "$cover_height")"
     printf 'META_ORDER=%s\n' "$(shell_quote "$order")"
     printf 'META_PUBLICATION=%s\n' "$(shell_quote "$publication")"
     printf 'META_FEATURED=%s\n' "$(shell_quote "$featured")"
@@ -189,7 +200,7 @@ for file in "$content_dir"/*.md; do
     publishable=true
   fi
   catalogue_rows+=(
-    "${pinned}${tab}${sort_order}${tab}${year}${tab}${slug}${tab}${us}${slug}${us}${title}${us}${blurb_html}${us}${blurb_text}${us}${year}${us}${status}${us}${category}${us}${cover}${us}${order}${us}${publication}${us}${featured}${us}${publishable}"
+    "${pinned}${tab}${sort_order}${tab}${year}${tab}${slug}${tab}${us}${slug}${us}${title}${us}${blurb_html}${us}${blurb_text}${us}${year}${us}${status}${us}${category}${us}${cover}${us}${cover_width}${us}${cover_height}${us}${order}${us}${publication}${us}${featured}${us}${publishable}"
   )
 
   if [[ $category != articles ]]; then
@@ -206,7 +217,7 @@ if ((count == 0)); then
   exit 1
 fi
 
-# Write one pre-sorted catalogue index of all twelve scalar fields so layouts
+# Write one pre-sorted catalogue index of all fourteen scalar fields so layouts
 # and the sitemap can project columns without re-sourcing sidecars or
 # re-sorting. Route addresses stay out of this index (ADR-0003 / ADR-0005).
 printf '%s\n' "${catalogue_rows[@]}" \

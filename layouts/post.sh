@@ -12,19 +12,21 @@ source "$SITE_ROOT/layouts/shell.sh"
 slug=${POST_URL#/post/}
 slug=${slug%.html}
 
-facts=$(project_show "$slug" title category status year cover blurb_text)
-IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover blurb_text <<< "$facts"
+facts=$(project_show "$slug" title category status year cover cover_width cover_height blurb_text)
+IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover cover_width cover_height blurb_text <<< "$facts"
 
 title=''
 category=''
 status=''
 year=''
 cover_html=''
+cover_width_html=''
+cover_height_html=''
 link_url_html=''
 link_title_html=''
 tag_html=''
 _html_escape title "$raw_title"
-_html_escape category "$raw_category"
+_html_escape category "$(vocabulary_label categories "$raw_category")"
 _html_escape status "$(vocabulary_label statuses "$raw_status")"
 _html_escape year "$raw_year"
 
@@ -45,8 +47,14 @@ EOF
 
 if [[ -n $cover ]]; then
   _html_escape cover_html "$cover"
+  cover_size_attrs=
+  if [[ -n $cover_width && -n $cover_height ]]; then
+    _html_escape cover_width_html "$cover_width"
+    _html_escape cover_height_html "$cover_height"
+    cover_size_attrs=" width=\"$cover_width_html\" height=\"$cover_height_html\""
+  fi
   cat <<EOF
-          <figure class="cover"><img src="$cover_html" alt="$title cover"></figure>
+          <figure class="cover"><img src="$cover_html" alt="$title cover"${cover_size_attrs} fetchpriority="high" decoding="async"></figure>
 EOF
 fi
 

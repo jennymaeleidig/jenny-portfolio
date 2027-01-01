@@ -3,6 +3,8 @@
 
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/frontmatter.sh"
+# shellcheck source=/dev/null
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/image.sh"
 
 # Vocabulary lives in files, not in this script: one file per domain under
 # vocabulary/, holding "word=Label" lines in canonical order. A word is
