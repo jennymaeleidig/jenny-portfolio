@@ -175,7 +175,7 @@ test("a SKY_LEVERS=1 build carries the levers on every page", () => {
   const start = sky.indexOf("function rebuildBirds()");
   assert.ok(start >= 0, "the sky publishes a bird-only rebuild");
   const body = sky.slice(start, sky.indexOf("function stop()", start));
-  assert.match(body, /createBirdLayer\(/);
+  assert.match(body, /rebuildSceneBirds\(/);
   assert.doesNotMatch(
     body,
     /createScene|createField|createStarLayer|image\s*=|pixels\s*=|field\s*=|starLayer\s*=|offsetY\s*=/,

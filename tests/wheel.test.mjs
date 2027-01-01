@@ -101,6 +101,42 @@ test("the rotation ends on the incoming row", () => {
   assert.equal(frame.incomingOpacity, 1);
 });
 
+test("the settle phase relaxes pinch and curvature monotonically with easeOutCubic", () => {
+  const settleStart = PINCH_MS + ROTATE_MS;
+  const fractions = [0.25, 0.5, 0.75];
+  let previous = 1;
+
+  for (const frac of fractions) {
+    const elapsed = settleStart + SETTLE_MS * frac;
+    assert.ok(elapsed > settleStart && elapsed < TURN_MS);
+
+    const frame = frameAt(elapsed);
+    const expected = (1 - frac) ** 3;
+
+    assert.equal(frame.progress, 1, `progress at ${frac}`);
+    assert.equal(frame.outgoingOpacity, 0, `outgoingOpacity at ${frac}`);
+    assert.equal(frame.incomingOpacity, 1, `incomingOpacity at ${frac}`);
+
+    close(frame.pinch, expected, `pinch at ${frac}`);
+    close(frame.curvature, expected, `curvature at ${frac}`);
+    close(frame.incomingCurvature, expected, `incomingCurvature at ${frac}`);
+
+    assert.ok(
+      frame.pinch < previous && frame.pinch > 0,
+      `pinch decays strictly at ${frac}`,
+    );
+    assert.ok(
+      frame.curvature < previous && frame.curvature > 0,
+      `curvature decays strictly at ${frac}`,
+    );
+    assert.ok(
+      frame.incomingCurvature < previous && frame.incomingCurvature > 0,
+      `incomingCurvature decays strictly at ${frac}`,
+    );
+    previous = frame.pinch;
+  }
+});
+
 test("the turn lands flat on the incoming row", () => {
   const flat = {
     pinch: 0,

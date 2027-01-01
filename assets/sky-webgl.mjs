@@ -458,6 +458,19 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
   }
 
   function uploadField(scene) {
+    if (fieldTexture) {
+      gl.deleteTexture(fieldTexture);
+      fieldTexture = null;
+    }
+    if (evolveTexture) {
+      gl.deleteTexture(evolveTexture);
+      evolveTexture = null;
+    }
+    if (starTexture) {
+      gl.deleteTexture(starTexture);
+      starTexture = null;
+    }
+
     const field = scene.field;
     fieldTexture = makeTexture(field.width, field.height, gl.RG8);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
