@@ -269,7 +269,9 @@ test("the sheet insets its content from its own border", () => {
     /\.sheet\s*\{[^}]*padding:\s*var\(--sheet-pad-y\) var\(--sheet-pad-x\)/s,
   );
   assert.match(siteCss, /\.sheet\s*\{[^}]*--sheet-pad-x:\s*3ch/s);
-  const print = siteCss.slice(siteCss.indexOf("@media print"));
+  const printIndex = siteCss.indexOf("@media print");
+  assert.ok(printIndex >= 0, "site.css defines a @media print block");
+  const print = siteCss.slice(printIndex);
   assert.match(
     print,
     /:root,\s*\n\s*:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*light/s,
@@ -545,13 +547,18 @@ test("the strip's turn stays inside its reserved box and stays flat", () => {
   );
   assert.match(
     siteCss,
-    /\.wheel-notch\s*\{[^}]*background:\s*var\(--notch-color\)[^}]*backface-visibility:\s*hidden/s,
-    "each notch takes a palette colour and hides its back face",
+    /\.wheel-notch\s*\{[^}]*background:\s*var\(--notch-color\)[^}]*backface-visibility:\s*hidden[^}]*will-change:\s*transform,\s*opacity/s,
+    "each notch takes a palette colour, hides its back face, and promotes transform and opacity",
   );
-  assert.match(
+  assert.doesNotMatch(
     siteCss,
-    /\.wheel-notch::before\s*\{[^}]*inset:\s*0 calc\(var\(--bleed\) \* -1\)[^}]*background:\s*inherit/s,
-    "the hairline bleed grows the notch and inherits its colour",
+    /\.wheel-notch::before/,
+    "the hairline bleed is composited with scaleX, not a pseudo-element",
+  );
+  assert.doesNotMatch(
+    siteCss,
+    /--bleed/,
+    "the wheel no longer drives layout through --bleed",
   );
 
   const forbidden = [
@@ -566,12 +573,7 @@ test("the strip's turn stays inside its reserved box and stays flat", () => {
     "clip-path",
     "mask",
   ];
-  for (const selector of [
-    ".wheel-viewport",
-    ".wheel-stage",
-    ".wheel-notch",
-    ".wheel-notch::before",
-  ]) {
+  for (const selector of [".wheel-viewport", ".wheel-stage", ".wheel-notch"]) {
     const start = siteCss.indexOf(`${selector} {`);
     assert.ok(start >= 0, `${selector} is styled`);
     const body = siteCss.slice(start, siteCss.indexOf("}", start));
