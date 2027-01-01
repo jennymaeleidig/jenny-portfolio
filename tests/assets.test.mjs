@@ -1,6 +1,7 @@
 // The paper and the sky: CSS, palette, font and the built assets
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -774,4 +775,56 @@ test("each registered token starts at the colour its theme declares", () => {
       `--${token}'s registered initial value matches the light palette`,
     );
   }
+});
+
+test("committed project covers stay within the 1344px width cap and byte budgets", () => {
+  const MAX_COVER_WIDTH = 1344;
+  const MAX_COVER_BYTES = 160 * 1024;
+  const MAX_TOTAL_COVER_BYTES = 1_500_000;
+
+  const covers = walk(join(root, "assets", "projects"))
+    .filter((file) => /\/cover\.[^/]+$/.test(file))
+    .sort();
+  assert.ok(covers.length > 0, "committed project covers exist");
+
+  let totalBytes = 0;
+  for (const file of covers) {
+    const rel = relative(root, file);
+    const bytes = statSync(file).size;
+    totalBytes += bytes;
+
+    const dims = spawnSync(
+      "bash",
+      [
+        "-c",
+        'set -euo pipefail; source "$1"; image_dimensions "$2"',
+        "_",
+        join(root, "scripts", "image.sh"),
+        file,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(dims.status, 0, `${rel} dimensions are readable`);
+    const [width, height] = dims.stdout.trim().split(/\s+/).map(Number);
+    assert.ok(
+      Number.isInteger(width) &&
+        width > 0 &&
+        Number.isInteger(height) &&
+        height > 0,
+      `${rel} has positive integer dimensions`,
+    );
+    assert.ok(
+      width <= MAX_COVER_WIDTH,
+      `${rel} width (${width}px) exceeds ${MAX_COVER_WIDTH}px cap`,
+    );
+    assert.ok(
+      bytes <= MAX_COVER_BYTES,
+      `${rel} size (${bytes} bytes) exceeds ${MAX_COVER_BYTES}-byte per-cover budget`,
+    );
+  }
+
+  assert.ok(
+    totalBytes <= MAX_TOTAL_COVER_BYTES,
+    `total cover bytes (${totalBytes}) exceeds ${MAX_TOTAL_COVER_BYTES}-byte budget`,
+  );
 });

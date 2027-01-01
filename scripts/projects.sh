@@ -19,7 +19,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 # Whether a field is part of the record. Lists have their own accessors.
 project_known_field() {
   case $1 in
-    slug | title | blurb | blurb_text | year | status | category | cover | order | publication | featured | publishable)
+    slug | title | blurb | blurb_text | year | status | category | cover | cover_width | cover_height | order | publication | featured | publishable)
       return 0
       ;;
     links | tags)
@@ -44,6 +44,8 @@ project_field_value() {
     status) printf '%s' "${META_STATUS:-}" ;;
     category) printf '%s' "${META_CATEGORY:-}" ;;
     cover) printf '%s' "${META_COVER:-}" ;;
+    cover_width) printf '%s' "${META_COVER_WIDTH:-}" ;;
+    cover_height) printf '%s' "${META_COVER_HEIGHT:-}" ;;
     order) printf '%s' "${META_ORDER:-}" ;;
     publication) printf '%s' "${META_PUBLICATION:-}" ;;
     featured) printf '%s' "${META_FEATURED:-}" ;;

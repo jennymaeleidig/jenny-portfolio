@@ -106,12 +106,21 @@ for file in "$content_dir"/*.md; do
     *) fail "$name" "'featured' must be true or false" ;;
   esac
 
+  cover_width=
+  cover_height=
   if [[ -n $cover ]]; then
     if has_control_chars "$cover"; then
       fail "$name" "'cover' cannot contain control characters"
     fi
     if ! validate_site_asset_path "$site_root" "$cover"; then
       fail "$name" "'cover' must be an existing file inside /assets/: $cover"
+    fi
+    if [[ -n $site_root ]]; then
+      cover_dims=$(image_dimensions "$site_root$cover") || fail "$name" "cannot read image dimensions for 'cover': $cover"
+      read -r cover_width cover_height <<< "$cover_dims"
+      if [[ ! $cover_width =~ ^[1-9][0-9]*$ || ! $cover_height =~ ^[1-9][0-9]*$ ]]; then
+        fail "$name" "cannot read image dimensions for 'cover': $cover"
+      fi
     fi
   fi
 
@@ -162,6 +171,8 @@ for file in "$content_dir"/*.md; do
     printf 'META_STATUS=%s\n' "$(shell_quote "$status")"
     printf 'META_CATEGORY=%s\n' "$(shell_quote "$category")"
     printf 'META_COVER=%s\n' "$(shell_quote "$cover")"
+    printf 'META_COVER_WIDTH=%s\n' "$(shell_quote "$cover_width")"
+    printf 'META_COVER_HEIGHT=%s\n' "$(shell_quote "$cover_height")"
     printf 'META_ORDER=%s\n' "$(shell_quote "$order")"
     printf 'META_PUBLICATION=%s\n' "$(shell_quote "$publication")"
     printf 'META_FEATURED=%s\n' "$(shell_quote "$featured")"

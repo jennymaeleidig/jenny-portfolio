@@ -2,7 +2,7 @@
 year: 2025
 status: study
 category: hardware
-cover: /assets/projects/an-exploration-in-tape/cover.jpg
+cover: /assets/projects/an-exploration-in-tape/cover.webp
 tags:
   - cassette
   - tape loops

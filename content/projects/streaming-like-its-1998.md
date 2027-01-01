@@ -2,7 +2,7 @@
 year: 2024
 status: shipped
 category: hardware
-cover: /assets/projects/streaming-like-its-1998/cover.jpg
+cover: /assets/projects/streaming-like-its-1998/cover.webp
 tags:
   - crt
   - convergence
