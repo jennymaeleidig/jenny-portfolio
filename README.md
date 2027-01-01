@@ -36,7 +36,7 @@ make clean
 Use `make build`, `make dev`, or `./scripts/build.sh` as the supported build
 entry points rather than invoking `vendor/jenny/bin/jenny` directly.
 
-Node.js 20.17 or newer is required for the tests and the tooling.
+Node.js 22.22.2 or newer is required for the tests and the tooling.
 
 ### Formatting
 
