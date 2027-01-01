@@ -9,6 +9,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  attestations: write
 
 concurrency:
   group: pages
@@ -27,16 +28,16 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmark-gfm shellcheck
+
       - name: Check formatting
         run: npm run format:check
 
       - name: Lint
         run: npm run lint
-
-      - name: Install the markdown parser
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmark-gfm
 
       - name: Build
         run: make build
@@ -49,6 +50,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/artifact.tar
 
   deploy:
     needs: build
