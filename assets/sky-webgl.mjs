@@ -15,7 +15,7 @@
  *
  * The surface keeps the seam's shape (`cols`, `rows`, `pixels`, `present()`,
  * `readFrame()`), but the GPU surface cannot expose a CPU-readable `pixels`
- * array without a stall. `pixels` is allocated and left untouched until
+ * array without a stall. `pixels` is allocated lazily on first access or when
  * `readFrame()` is called, which does one `readPixels` after the frame and
  * flips it to top-down order. The frame loop never calls it.
  *
@@ -457,7 +457,7 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
     return texture;
   }
 
-  function uploadField(scene) {
+  function releaseTextures() {
     if (fieldTexture) {
       gl.deleteTexture(fieldTexture);
       fieldTexture = null;
@@ -470,7 +470,10 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
       gl.deleteTexture(starTexture);
       starTexture = null;
     }
+  }
 
+  function uploadField(scene) {
+    releaseTextures();
     const field = scene.field;
     fieldTexture = makeTexture(field.width, field.height, gl.RG8);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -575,24 +578,26 @@ export function createWebglRenderer({ canvas, config = SKY_DEFAULTS } = {}) {
     current = next;
     const { cols, rows } = next.field;
     if (!surface || surface.cols !== cols || surface.rows !== rows) {
+      let pixels = null;
       surface = {
         cols,
         rows,
-        pixels: new Uint8ClampedArray(cols * rows * 4),
+        get pixels() {
+          if (!pixels) pixels = new Uint8ClampedArray(cols * rows * 4);
+          return pixels;
+        },
         present() {},
         readFrame() {
           if (!gl || lost) return null;
           const bytes = new Uint8Array(cols * rows * 4);
           gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+          const target = this.pixels;
           const rowBytes = cols * 4;
           for (let y = 0; y < rows; y += 1) {
             const from = (rows - 1 - y) * rowBytes;
-            surface.pixels.set(
-              bytes.subarray(from, from + rowBytes),
-              y * rowBytes,
-            );
+            target.set(bytes.subarray(from, from + rowBytes), y * rowBytes);
           }
-          return surface.pixels;
+          return target;
         },
       };
     }
