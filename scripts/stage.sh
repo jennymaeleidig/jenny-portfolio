@@ -19,6 +19,9 @@ fail() {
 }
 
 count=0
+tab=$'\t'
+us=$'\037'
+catalogue_rows=()
 shopt -s nullglob
 
 for file in "$content_dir"/*.md; do
@@ -194,6 +197,21 @@ for file in "$content_dir"/*.md; do
     printf ')\n'
   } > "$meta_dir/$slug.sh"
 
+  pinned=1
+  sort_order=0
+  if [[ -n $order ]]; then
+    pinned=0
+    sort_order=$order
+  fi
+  if [[ $category == articles ]]; then
+    publishable=false
+  else
+    publishable=true
+  fi
+  catalogue_rows+=(
+    "${pinned}${tab}${sort_order}${tab}${year}${tab}${slug}${tab}${us}${slug}${us}${title}${us}${blurb_html}${us}${blurb_text}${us}${year}${us}${status}${us}${category}${us}${cover}${us}${cover_width}${us}${cover_height}${us}${order}${us}${publication}${us}${featured}${us}${publishable}"
+  )
+
   if [[ $category != articles ]]; then
     if grep -q '^[Tt]ags: ' <<< "$body"; then
       fail "$name" "body cannot contain a line starting with 'Tags: ' at column 0 (define tags in frontmatter instead)"
@@ -207,3 +225,12 @@ if ((count == 0)); then
   echo "error: no projects found in $content_dir" >&2
   exit 1
 fi
+
+# Write one pre-sorted catalogue index of all fourteen scalar fields so layouts
+# and the sitemap can project columns without re-sourcing sidecars or
+# re-sorting. Route addresses stay out of this index (ADR-0003 / ADR-0005).
+printf '%s\n' "${catalogue_rows[@]}" \
+  | LC_ALL=C sort -t $'\t' -k1,1n -k2,2n -k3,3nr -k4,4 \
+  | cut -f5- \
+  | sed $'s/^\037//' \
+  > "$meta_dir/.catalogue.usv"
