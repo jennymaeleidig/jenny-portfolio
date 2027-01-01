@@ -92,12 +92,14 @@ frontmatter_records() {
       if (has_control(value)) return "\001"
       return value
     }
-    NR == 1 && $0 == "---" { capture = 1; next }
-    capture && $0 == "---" { exit }
-    !capture { next }
     {
       line = $0
       sub(/\r$/, "", line)
+    }
+    NR == 1 && line == "---" { capture = 1; next }
+    capture && line == "---" { exit }
+    !capture { next }
+    {
       if (line ~ /^[[:space:]]*(#|$)/) next
 
       # The links list is the one nested shape: a title line, then its url.
@@ -260,6 +262,7 @@ frontmatter_value() {
 # A page's body, dropping its frontmatter.
 frontmatter_body() {
   awk '
+    { sub(/\r$/, "") }
     NR == 1 && $0 == "---" { frontmatter = 1; next }
     frontmatter && $0 == "---" { frontmatter = 0; next }
     !frontmatter { print }
