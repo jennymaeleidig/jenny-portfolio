@@ -37,6 +37,8 @@ export const NOTCH_TOKENS = [
  *   control: Element,
  *   role: "header" | "footer",
  *   outgoing: string[],
+ *   size: number,
+ *   pitch: number,
  * }} Target
  * @typedef {{
  *   el: HTMLSpanElement,
@@ -49,6 +51,7 @@ export const NOTCH_TOKENS = [
  *   viewport: HTMLSpanElement,
  *   stage: HTMLSpanElement,
  *   notches: Notch[],
+ *   size: number,
  *   pitch: number,
  *   plan: import("./wheel-core.mjs").Plan,
  * }} Wheel
@@ -125,6 +128,9 @@ export function createThemeController({
     return !media || window.matchMedia(media.mediaText).matches;
   }
 
+  /** @type {Map<boolean, string[]>} */
+  const paletteCache = new Map();
+
   /**
    * The palette strip's seven colours as the stylesheet declares them for a
    * theme, in strip order.
@@ -134,6 +140,9 @@ export function createThemeController({
    * the rules in force declare fewer than the seven tokens
    */
   function declaredPalette(dark) {
+    const cached = paletteCache.get(dark);
+    if (cached) return cached;
+
     const selector = dark ? `:root[data-theme="${DARK}"]` : ":root";
     /** @type {CSSRule[]} */
     const rules = [];
@@ -153,7 +162,11 @@ export function createThemeController({
       mediaApplies,
     );
     const colours = NOTCH_TOKENS.map((token) => declared.get(token));
-    return colours.every(Boolean) ? colours : null;
+    if (!colours.every(Boolean)) return null;
+
+    const palette = /** @type {string[]} */ (colours);
+    paletteCache.set(dark, palette);
+    return palette;
   }
 
   /**
@@ -165,11 +178,31 @@ export function createThemeController({
   }
 
   /**
-   * Build fourteen notches onto a wheel inside the strip's reserved box.
+   * Read a strip's square size and pitch before mutating the DOM.
    *
    * A row that butts its squares edge to edge lays out at the square's own
    * width; a row that spreads them across the sheet lays out at the distance
    * between two squares, so the notches land where the squares sit.
+   *
+   * @param {Element} control
+   * @returns {{ size: number, pitch: number }}
+   */
+  function measureStrip(control) {
+    const rects = [...control.querySelectorAll(":scope > span")].map((square) =>
+      square.getBoundingClientRect(),
+    );
+    const size = rects[0]?.width ?? 0;
+    const xs = rects.map((rect) => rect.x).sort((a, b) => a - b);
+    const measured =
+      // pi-lens-ignore: prefer-at-js -- the [length - 1] form is the local idiom
+      xs.length > 1 ? (xs[xs.length - 1] - xs[0]) / (xs.length - 1) : size;
+    // A single square or overlapping boxes would measure a pitch below the
+    // square's own width; the row never lays out tighter than its squares.
+    return { size, pitch: Math.max(measured, size) };
+  }
+
+  /**
+   * Build fourteen notches onto a wheel inside the strip's reserved box.
    *
    * @param {Target} target
    * @param {import("./wheel-core.mjs").Theme} outgoingTheme
@@ -178,18 +211,7 @@ export function createThemeController({
    * @returns {Wheel}
    */
   function makeWheel(target, outgoingTheme, outgoing, incoming) {
-    const { control, role } = target;
-    const squares = [...control.querySelectorAll(":scope > span")];
-    const size = squares[0]?.getBoundingClientRect().width ?? 0;
-    const xs = squares
-      .map((square) => square.getBoundingClientRect().x)
-      .sort((a, b) => a - b);
-    const measured =
-      // pi-lens-ignore: prefer-at-js -- the [length - 1] form is the local idiom
-      xs.length > 1 ? (xs[xs.length - 1] - xs[0]) / (xs.length - 1) : size;
-    // A single square or overlapping boxes would measure a pitch below the
-    // square's own width; the row never lays out tighter than its squares.
-    const pitch = Math.max(measured, size);
+    const { control, role, size, pitch } = target;
     const plan = planTurn(pitch, outgoingTheme, role);
     const reversed = role === "footer";
 
@@ -238,6 +260,7 @@ export function createThemeController({
       viewport,
       stage,
       notches,
+      size,
       pitch,
       plan,
     };
@@ -265,15 +288,16 @@ export function createThemeController({
       const x = (1 - curvature) * flatX + curvature * cylinderX;
       const z = curvature * cylinderZ;
 
+      const bleedScale =
+        wheel.size > 0 ? 1 + (0.5 * curvature) / wheel.size : 1;
+
       notch.el.style.transform = `translate3d(${x.toFixed(
         2,
-      )}px, 0, ${z.toFixed(2)}px) rotateY(${(curvature * angle).toFixed(2)}deg)`;
+      )}px, 0, ${z.toFixed(2)}px) rotateY(${(curvature * angle).toFixed(
+        2,
+      )}deg) scaleX(${bleedScale.toFixed(5)})`;
       notch.el.style.opacity = String(
         notch.group === 0 ? frame.outgoingOpacity : frame.incomingOpacity,
-      );
-      notch.el.style.setProperty(
-        "--bleed",
-        `${(0.25 * curvature).toFixed(3)}px`,
       );
     }
   }
@@ -314,11 +338,14 @@ export function createThemeController({
       return;
     }
 
-    // Resolve the strips per turn: client-side navigation replaces the header.
+    // Resolve and measure the strips per turn before mutating the theme or DOM:
+    // client-side navigation replaces the header, and batching reads avoids
+    // forcing synchronous layouts.
     const targets = strips().map((control) => ({
       control,
       role: roleOf(control),
       outgoing,
+      ...measureStrip(control),
     }));
 
     /** @type {Wheel[]} */

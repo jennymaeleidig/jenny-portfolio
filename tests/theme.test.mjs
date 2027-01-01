@@ -606,16 +606,14 @@ test("an exception inside swap() resets animating, aria-busy, and partial wheel 
   // 2. Exception during makeWheel on the second strip after the first wheel was appended
   {
     const { env, strips } = setupTheme();
-    const origQueryAll = strips[1].button.querySelectorAll.bind(
-      strips[1].button,
-    );
+    const origAppend = strips[1].button.append.bind(strips[1].button);
     let failSecond = true;
-    strips[1].button.querySelectorAll = (selector) => {
-      if (failSecond && selector === ":scope > span") {
+    strips[1].button.append = (...nodes) => {
+      if (failSecond) {
         failSecond = false;
         throw new Error("makeWheel failed");
       }
-      return origQueryAll(selector);
+      return origAppend(...nodes);
     };
 
     assert.throws(
@@ -774,4 +772,160 @@ test("a grouped selector and an inactive block are read correctly", () => {
     [],
     "the dark selector is not in the screen rule list",
   );
+});
+
+test("strip geometry is measured before setTheme and makeWheel only writes", () => {
+  const { env, strips } = setupTheme();
+  const events = [];
+
+  for (const [index, { button }] of strips.entries()) {
+    for (const square of button.querySelectorAll(":scope > span")) {
+      const origRect = square.getBoundingClientRect.bind(square);
+      square.getBoundingClientRect = () => {
+        events.push(`read-${index}`);
+        return origRect();
+      };
+    }
+    const origAppend = button.append.bind(button);
+    button.append = (...nodes) => {
+      events.push(`write-${index}`);
+      return origAppend(...nodes);
+    };
+  }
+
+  env.document.addEventListener("themechange", () => {
+    events.push("themechange");
+  });
+
+  env.document.dispatchEvent(
+    new FakeEvent("click", { target: strips[0].button }),
+  );
+
+  const themeChangeIndex = events.indexOf("themechange");
+  assert.ok(themeChangeIndex > 0, "layout reads happen before themechange");
+  const readsAfterThemeChange = events
+    .slice(themeChangeIndex + 1)
+    .filter((entry) => entry.startsWith("read-"));
+  assert.deepEqual(
+    readsAfterThemeChange,
+    [],
+    "makeWheel performs no layout reads after setTheme mutates data-theme",
+  );
+  assert.deepEqual(
+    events.slice(themeChangeIndex + 1),
+    ["write-0", "write-1"],
+    "only DOM writes occur after setTheme",
+  );
+});
+
+test("declaredPalette caches non-null results and skips caching null", () => {
+  let reads = 0;
+  let valid = false;
+  const fullSheet = paletteSheet();
+  const incompleteSheet = {
+    cssRules: [
+      styleRule(":root", { "--ink": "#14140f" }),
+      styleRule(`:root[data-theme="${DARK}"]`, { "--ink": "#ddd0c5" }),
+    ],
+  };
+
+  const { controller } = setupTheme({
+    styleSheets: [
+      {
+        get cssRules() {
+          reads += 1;
+          return (valid ? fullSheet : incompleteSheet).cssRules;
+        },
+      },
+    ],
+  });
+
+  assert.equal(controller.declaredPalette(false), null);
+  assert.equal(controller.declaredPalette(false), null);
+  assert.equal(
+    reads,
+    2,
+    "null results are never cached, so subsequent calls re-read styleSheets",
+  );
+
+  valid = true;
+  assert.deepEqual(controller.declaredPalette(false), LIGHT_PALETTE);
+  assert.equal(reads, 3);
+  assert.deepEqual(controller.declaredPalette(false), LIGHT_PALETTE);
+  assert.equal(
+    reads,
+    3,
+    "cached light palette returns without walking document.styleSheets",
+  );
+
+  assert.deepEqual(controller.declaredPalette(true), DARK_PALETTE);
+  assert.equal(reads, 4);
+  assert.deepEqual(controller.declaredPalette(true), DARK_PALETTE);
+  assert.equal(
+    reads,
+    4,
+    "cached dark palette returns without walking document.styleSheets",
+  );
+});
+
+test("paintWheel composites the hairline bleed with scaleX and never writes --bleed", () => {
+  const { env, strips } = setupTheme({ roles: ["header"] });
+  env.document.dispatchEvent(
+    new FakeEvent("click", { target: strips[0].button }),
+  );
+  // Warm-up frame stamps startTime = 100, then advance mid-turn so curvature > 0.
+  env.flushAnimationFrame(100);
+  env.flushAnimationFrame(100 + TURN_MS / 2);
+
+  const notches = strips[0].button.querySelectorAll(".wheel-notch");
+  assert.equal(notches.length, NOTCH_COUNT * 2);
+  for (const notch of notches) {
+    assert.equal(
+      notch.style.getPropertyValue("--bleed"),
+      "",
+      "paintWheel does not write --bleed",
+    );
+    assert.match(
+      notch.style.transform,
+      /scaleX\(\d+\.\d{5}\)$/,
+      "paintWheel appends scaleX to notch.el.style.transform",
+    );
+  }
+  const midScale = Number(
+    notches[0].style.transform.match(/scaleX\((\d+\.\d{5})\)$/)?.[1],
+  );
+  assert.ok(
+    midScale > 1,
+    "mid-turn curvature scales a non-zero strip width above 1",
+  );
+
+  // Zero-width strip guards against division by zero and uses scaleX(1.00000).
+  const zero = setupTheme({ roles: ["header"] });
+  for (const square of zero.strips[0].button.querySelectorAll(
+    ":scope > span",
+  )) {
+    square.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+    });
+  }
+  zero.env.document.dispatchEvent(
+    new FakeEvent("click", { target: zero.strips[0].button }),
+  );
+  zero.env.flushAnimationFrame(100);
+  zero.env.flushAnimationFrame(100 + TURN_MS / 2);
+  const zeroNotches = zero.strips[0].button.querySelectorAll(".wheel-notch");
+  for (const notch of zeroNotches) {
+    assert.match(
+      notch.style.transform,
+      /scaleX\(1\.00000\)$/,
+      "zero-width strip falls back to scaleX(1.00000)",
+    );
+  }
 });
