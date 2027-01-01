@@ -66,6 +66,39 @@ function selectRenderer() {
   return context === null ? null : createCpuRenderer({ config, context });
 }
 
+const PAUSE_STORAGE_KEY = "sky-paused";
+
+function readPaused() {
+  try {
+    return localStorage.getItem(PAUSE_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** @param {boolean} paused */
+function writePaused(paused) {
+  try {
+    localStorage.setItem(PAUSE_STORAGE_KEY, paused ? "true" : "false");
+  } catch {
+    // A blocked storage keeps the choice for this page session only.
+  }
+}
+
+function toggles() {
+  return [
+    .../** @type {NodeListOf<HTMLButtonElement>} */ (
+      document.querySelectorAll(".sky-toggle")
+    ),
+  ];
+}
+
+function hideToggles() {
+  for (const control of toggles()) {
+    control.hidden = true;
+  }
+}
+
 const renderer = sky && canvas ? selectRenderer() : null;
 
 if (sky && canvas) {
@@ -73,11 +106,14 @@ if (sky && canvas) {
     // No 2D context: show the poster over the gradient. The page is otherwise
     // untouched.
     sky.classList.add("sky--fallback");
+    hideToggles();
+    document.addEventListener("sky-sync", hideToggles);
   } else {
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     let scene = null;
     let dark = isDark(document.documentElement.dataset.theme);
+    let userPaused = readPaused();
     // The mix the sky has reached, and the crossing in flight, if any. A
     // crossing is interrupted by taking the current mix as its new origin, so
     // toggling mid-dusk continues from where the sky is.
@@ -90,6 +126,18 @@ if (sky && canvas) {
     let frame = 0;
     let inView = true;
     let resizeTimer = 0;
+
+    function isPaused() {
+      return userPaused || reducedMotion.matches;
+    }
+
+    function syncToggles() {
+      const paused = isPaused();
+      for (const control of toggles()) {
+        control.hidden = false;
+        control.setAttribute("aria-pressed", String(paused));
+      }
+    }
 
     function onScreen() {
       const rect = canvas.getBoundingClientRect();
@@ -212,7 +260,7 @@ if (sky && canvas) {
 
     function start() {
       stop();
-      if (reducedMotion.matches || document.hidden || !inView) {
+      if (isPaused() || document.hidden || !inView) {
         draw();
         return;
       }
@@ -241,14 +289,40 @@ if (sky && canvas) {
     // the sky never freezes half-way to night.
     reducedMotion.addEventListener("change", () => {
       if (reducedMotion.matches && flight) settle(performance.now(), flight.to);
+      syncToggles();
       start();
     });
+
+    // Delegated click handling for both header and footer sky motion toggles.
+    // Pausing mid-flight settles any active theme crossing immediately.
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) return;
+      const control = event.target.closest(".sky-toggle");
+      if (!control) return;
+      event.preventDefault();
+      if (reducedMotion.matches) {
+        syncToggles();
+        return;
+      }
+      userPaused = !userPaused;
+      writePaused(userPaused);
+      syncToggles();
+      if (userPaused) {
+        if (flight) settle(performance.now(), flight.to);
+        stop();
+      } else {
+        start();
+      }
+    });
+
+    document.addEventListener("sky-sync", syncToggles);
 
     // The palette strip flips the theme without touching the field or the
     // seed; the clouds cross from one ramp to the other, and stars fade in
     // with the darkening clear band. The crossing takes the wheel's own turn
     // time, so the sky and the strip finish as one gesture. Reduced motion, a
-    // hidden tab or a sky out of view all resolve the crossing in one frame.
+    // paused sky, a hidden tab or a sky out of view all resolve the crossing
+    // in one frame.
     document.addEventListener("themechange", () => {
       const next = isDark(document.documentElement.dataset.theme);
       if (next === dark) return;
@@ -256,7 +330,7 @@ if (sky && canvas) {
 
       const target = dark ? 1 : 0;
       const now = performance.now();
-      if (reducedMotion.matches || document.hidden || !inView) {
+      if (isPaused() || document.hidden || !inView) {
         settle(now, target);
         return;
       }
@@ -266,7 +340,7 @@ if (sky && canvas) {
       // style change. One frame of wait puts the three on the same clock.
       requestAnimationFrame(() => {
         const startedAt = performance.now();
-        if (reducedMotion.matches || document.hidden || !inView) {
+        if (isPaused() || document.hidden || !inView) {
           settle(startedAt, target);
           return;
         }
@@ -297,6 +371,7 @@ if (sky && canvas) {
       };
     }
 
+    syncToggles();
     resize();
     start();
   }

@@ -168,6 +168,7 @@ shell_sheet_open() {
           <a href="$about_href"$(current_page_attr "$section" about)>About</a>
           <a href="$now_href"$(current_page_attr "$section" now)>Now</a>
         </nav>
+        $(sky_toggle)
         $(palette_strip)
       </header>
       <main>
@@ -184,7 +185,7 @@ shell_main_close() {
   printf '      </main>\n'
   # The footer pairs the email with the location, which stays plain text.
   cat <<EOF
-      <footer class="site-footer"><a href="mailto:$(html_escape "$email")">$(html_escape "$email")</a>${location_html}$(palette_strip)</footer>
+      <footer class="site-footer"><a href="mailto:$(html_escape "$email")">$(html_escape "$email")</a>${location_html}$(palette_strip)$(sky_toggle)</footer>
     </div>
 EOF
 }
@@ -200,6 +201,13 @@ palette_strip() {
     printf '<span></span>'
   done
   printf '</button>'
+}
+
+# The sky motion toggle: pauses or resumes the background sky canvas. Rendered
+# hidden in markup so it stays absent when JavaScript is unavailable or when
+# the sky falls back to its static poster; assets/sky.js reveals and syncs it.
+sky_toggle() {
+  printf '<button class="sky-toggle" type="button" aria-pressed="false" aria-label="Pause sky animation" title="Pause sky animation" hidden><span class="sky-toggle-icon" aria-hidden="true"></span></button>'
 }
 
 page_open() {

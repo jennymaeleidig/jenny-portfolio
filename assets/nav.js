@@ -91,6 +91,7 @@ async function navigate(url, { push = true, scrollY = 0 } = {}) {
       sheet.replaceChildren(...next.childNodes);
       syncHeader(nextDocument);
       document.dispatchEvent(new Event("theme-sync"));
+      document.dispatchEvent(new Event("sky-sync"));
       focusMain();
     };
 
