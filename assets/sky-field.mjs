@@ -15,9 +15,10 @@
 
 import { BAYER4, rampIndex, toneIndex } from "./sky-tone.mjs";
 
-function wrap(value, period) {
+/** Positive modulo wrapping `value` into `[0, period)`. */
+export function wrap(value, period) {
   const wrapped = value % period;
-  return wrapped < 0 ? wrapped + period : wrapped;
+  return wrapped < 0 ? wrapped + period : wrapped + 0;
 }
 
 /**
@@ -81,11 +82,26 @@ export function fbm(x, y, seed, periodX, octaves = 3, periodY = 0) {
  * caller does not give one. */
 export const EVOLVE_SCALE_RATIO = 1.8;
 
+/** Evolution drift speed in cells/s at `evolveSpeed = 100`. */
+export const EVOLVE_DRIFT_X = 42;
+
+/** Bias scale applied to `(config.sky / 100 - 0.5)`. */
+export const SKY_BIAS_SCALE = 0.7;
+
+/** Maximum horizontal warp amplitude in cells at `warp = 100`. */
+export const WARP_CELLS_MAX = 14;
+
+/** Maximum warp phase speed in rad/s at `warpSpeed = 100`. */
+export const WARP_SPEED_MAX = 0.8;
+
+/** Row frequency of the horizontal warp sine wave, in rad/row. */
+export const WARP_ROW_FREQUENCY = 0.055;
+
 const EVOLVE = Object.freeze({
   scaleRatio: EVOLVE_SCALE_RATIO, // × the sky's feature size, when evolveScale is not given
   octaves: 2,
   amount: 1, // half the bias at evolve = 100; the paint pass applies it twice
-  driftX: 42, // cells/s at evolveSpeed = 100
+  driftX: EVOLVE_DRIFT_X, // cells/s at evolveSpeed = 100
 });
 
 const GUTTER = 16;
@@ -201,7 +217,7 @@ export function sampleField(field, x, y) {
 /** Read the evolution field, wrapped on both axes. */
 export function sampleEvolve(field, x, y) {
   const column = wrap(x, field.width);
-  const row = ((y % field.rows) + field.rows) % field.rows;
+  const row = wrap(y, field.rows);
   return field.evolve[row * field.width + column];
 }
 
@@ -228,11 +244,11 @@ function paintField(field, frame) {
   const evolveTilt = config.evolveTilt / 100;
   const gain = config.gain;
   const fallBase = config.falloff / 100;
-  const skyBias = (config.sky / 100 - 0.5) * 0.7;
+  const skyBias = (config.sky / 100 - 0.5) * SKY_BIAS_SCALE;
   const evolveBias = evolve * EVOLVE.amount;
 
-  const warpCells = (config.warp / 100) * 14;
-  const warpSpeed = (config.warpSpeed / 100) * 0.8;
+  const warpCells = (config.warp / 100) * WARP_CELLS_MAX;
+  const warpSpeed = (config.warpSpeed / 100) * WARP_SPEED_MAX;
   const drift = wrap(offset, width);
 
   // The evolution field keeps its own clock, and drifts on both axes so the
@@ -251,7 +267,7 @@ function paintField(field, frame) {
     const depth = rows > 1 ? y / (rows - 1) : 0;
     const falloffBias = fallBase * depth * 0.55;
     const sampleOffset =
-      drift + warpCells * Math.sin(y * 0.055 + time * warpSpeed);
+      drift + warpCells * Math.sin(y * WARP_ROW_FREQUENCY + time * warpSpeed);
     const whole = Math.floor(sampleOffset);
     const fraction = sampleOffset - whole;
     const inverse = 1 - fraction;
