@@ -22,6 +22,7 @@ import {
   lerpRamp,
   rampAt,
   rampIndex,
+  rebuildSceneBirds,
   renderFrame,
   sampleEvolve,
   sampleField,
@@ -850,6 +851,86 @@ test("the CPU renderer paints a sky scene onto the surface it owns", () => {
   assert.notEqual(renderer.surface.pixels, painted, "a new grid reallocates");
   assert.equal(renderer.surface.cols, 10);
   assert.equal(renderer.surface.rows, 8);
+});
+
+test("the CPU renderer presents through a 2D canvas context and reallocates only on resize", () => {
+  const created = [];
+  const presented = [];
+  const context = {
+    createImageData(width, height) {
+      const image = {
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      };
+      created.push(image);
+      return image;
+    },
+    putImageData(image, dx, dy) {
+      presented.push({ image, dx, dy });
+    },
+  };
+
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 34 };
+  const scene = createScene({ config, cols: 16, rows: 10, cellPx: 2 });
+  const renderer = createCpuRenderer({ config, scene, context });
+  const initialSurface = renderer.surface;
+
+  assert.equal(created.length, 1, "initial setScene allocates one ImageData");
+  assert.equal(created[0].width, 16);
+  assert.equal(created[0].height, 10);
+  assert.equal(initialSurface.pixels, created[0].data);
+  assert.equal(initialSurface.readFrame(), created[0].data);
+
+  const state = { time: 1.5, offset: 3, offsetY: scene.offsetY, mix: 0.25 };
+  renderer.render(state);
+  assert.equal(presented.length, 1);
+  assert.equal(presented[0].image, created[0]);
+  assert.equal(presented[0].dx, 0);
+  assert.equal(presented[0].dy, 0);
+  assert.deepEqual(
+    [...created[0].data],
+    [
+      ...renderFrame({
+        field: scene.field,
+        config,
+        starLayer: scene.starLayer,
+        birdLayer: scene.birdLayer,
+        ...state,
+      }),
+    ],
+    "putImageData receives the rendered frame bytes",
+  );
+
+  renderer.render({ ...state, mix: 0.75 });
+  assert.equal(created.length, 1, "rendering again reuses the ImageData");
+  assert.equal(renderer.surface, initialSurface);
+  assert.equal(presented.length, 2);
+  assert.equal(presented[1].image, created[0]);
+
+  const sameGridScene = createScene({
+    config: { ...config, seed: 99 },
+    cols: 16,
+    rows: 10,
+    cellPx: 2,
+  });
+  renderer.setScene(sameGridScene);
+  assert.equal(created.length, 1, "same-grid setScene reuses the surface");
+  assert.equal(renderer.surface, initialSurface);
+
+  const resizedScene = createScene({ config, cols: 12, rows: 8, cellPx: 2 });
+  renderer.setScene(resizedScene);
+  assert.equal(created.length, 2, "grid resize allocates a new ImageData");
+  assert.equal(created[1].width, 12);
+  assert.equal(created[1].height, 8);
+  assert.notEqual(renderer.surface, initialSurface);
+  assert.equal(renderer.surface.pixels, created[1].data);
+
+  renderer.render({ time: 0, offset: 0, mix: 0 });
+  assert.equal(presented.length, 3);
+  assert.equal(presented[2].image, created[1]);
+  assert.equal(presented[2].dx, 0);
+  assert.equal(presented[2].dy, 0);
 });
 
 const starConfig = {
@@ -1808,29 +1889,56 @@ test("a bird-only rebuild swaps the bird layer and leaves the rest of the scene"
     rows: birdLayout.rows,
     cellPx: birdLayout.cellPx,
   });
-  const { field, starLayer, birdLayer } = scene;
+  const renderer = createCpuRenderer({ config: birdConfig, scene });
+  const surfaceBefore = renderer.surface;
+
   const more = { ...birdConfig, l1Count: birdConfig.l1Count + 1 };
-  const rebuilt = createBirdLayer({
-    cols: birdLayout.cols,
-    rows: birdLayout.rows,
-    cellPx: birdLayout.cellPx,
+  const nextScene = rebuildSceneBirds(scene, {
     config: more,
+    cellPx: birdLayout.cellPx,
   });
+  const surfaceAfter = renderer.setScene(nextScene);
+
+  assert.notEqual(
+    nextScene.birdLayer,
+    scene.birdLayer,
+    "the bird layer is replaced",
+  );
+  assert.equal(
+    nextScene.field,
+    scene.field,
+    "the noise field keeps its identity",
+  );
+  assert.equal(
+    nextScene.starLayer,
+    scene.starLayer,
+    "the star layer keeps its identity",
+  );
+  assert.equal(nextScene.offsetY, scene.offsetY, "the lift keeps its identity");
+  assert.equal(
+    surfaceAfter,
+    surfaceBefore,
+    "the renderer surface keeps its identity",
+  );
+  assert.equal(renderer.surface, surfaceBefore);
 
   let swapped = false;
   for (const time of [0, 0.5, 1, 2, 4, 8]) {
-    const before = renderFrame({ field, config: birdConfig, time, birdLayer });
+    const before = renderFrame({
+      field: scene.field,
+      config: birdConfig,
+      time,
+      birdLayer: scene.birdLayer,
+    });
     const after = renderFrame({
-      field,
+      field: nextScene.field,
       config: more,
       time,
-      birdLayer: rebuilt,
+      birdLayer: nextScene.birdLayer,
     });
     if (before.some((value, i) => value !== after[i])) swapped = true;
   }
   assert.ok(swapped, "the rebuilt bird layer paints differently");
-  assert.equal(field, scene.field, "the noise field keeps its identity");
-  assert.equal(starLayer, scene.starLayer, "the star layer keeps its identity");
 });
 
 test("copy values renders every shipped key, the bird layer's included", () => {
