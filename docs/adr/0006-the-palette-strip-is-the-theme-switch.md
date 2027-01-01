@@ -50,11 +50,13 @@ the strip stamps its wheel's clock in a frame callback rather than in the click
 handler, and the token fade begins at the next style change, so the frame of
 wait is what puts all three on the same clock.
 
-A crossing re-targets rather than restarts: a second click takes the current
-mix as its origin, so interrupting never pops. Reduced motion, a hidden tab or
-a sky out of view resolve the crossing in one frame instead of animating it.
-Browsers that cannot register a custom property keep the instant swap, and the
-boot script adds the `theme-fades` class only where registering works — an
+While a turn is in flight, `assets/theme.js` ignores further clicks so the
+wheel finishes its turn uninterrupted; if a `themechange` event arrives
+mid-crossing, `assets/sky.js` re-targets the sky mix from its current state
+rather than restarting, so interrupting never pops. Reduced motion, a hidden
+tab or a sky out of view resolve the crossing in one frame instead of animating
+it. Browsers that cannot register a custom property keep the instant swap, and
+the boot script adds the `theme-fades` class only where registering works — an
 unregistered property would cut the page over half-way through the fade.
 
 ## Consequences
