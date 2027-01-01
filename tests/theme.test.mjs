@@ -368,3 +368,78 @@ test("a grouped selector and an inactive block are read correctly", () => {
     "the dark selector is not in the screen rule list",
   );
 });
+
+test("strip geometry is measured before setTheme and makeWheel only writes", () => {
+  const swap = theme.slice(
+    theme.indexOf("function swap()"),
+    theme.indexOf('document.addEventListener("click"'),
+  );
+  const turn = swap.slice(swap.indexOf("const targets = strips().map"));
+  const measurePos = turn.indexOf("measureStrip(control)");
+  const setThemePos = turn.indexOf("setTheme(toDark)");
+  assert.ok(measurePos >= 0, "swap measures each strip via measureStrip()");
+  assert.ok(setThemePos >= 0, "swap calls setTheme(toDark) after measuring");
+  assert.ok(
+    measurePos < setThemePos,
+    "strip measurement runs before setTheme(toDark) mutates data-theme",
+  );
+
+  const makeWheel = theme.slice(
+    theme.indexOf("function makeWheel("),
+    theme.indexOf("function paintWheel("),
+  );
+  assert.doesNotMatch(
+    makeWheel,
+    /getBoundingClientRect/,
+    "makeWheel performs no layout reads",
+  );
+});
+
+test("declaredPalette caches non-null results and skips caching null", () => {
+  const fn = theme.slice(
+    theme.indexOf("function declaredPalette(dark)"),
+    theme.indexOf("function mediaApplies("),
+  );
+  assert.match(
+    fn,
+    /const cached = paletteCache\.get\(dark\);\s*if \(cached\) return cached;/,
+    "cached palettes return without walking document.styleSheets",
+  );
+  assert.match(
+    fn,
+    /if \(!colours\.every\(Boolean\)\) return null;/,
+    "incomplete palettes return null before caching",
+  );
+  assert.match(
+    fn,
+    /paletteCache\.set\(dark, palette\);/,
+    "resolved palettes are cached per theme",
+  );
+  assert.ok(
+    fn.indexOf("if (!colours.every(Boolean)) return null;") <
+      fn.indexOf("paletteCache.set(dark, palette);"),
+    "null results are never stored in paletteCache",
+  );
+});
+
+test("paintWheel composites the hairline bleed with scaleX and never writes --bleed", () => {
+  const paintWheel = theme.slice(
+    theme.indexOf("function paintWheel("),
+    theme.indexOf("function paintWheels("),
+  );
+  assert.doesNotMatch(
+    paintWheel,
+    /--bleed/,
+    "paintWheel does not write --bleed",
+  );
+  assert.match(
+    paintWheel,
+    /wheel\.size > 0 \? 1 \+ \(0\.5 \* curvature\) \/ wheel\.size : 1/,
+    "bleedScale guards against zero-width strips",
+  );
+  assert.match(
+    paintWheel,
+    /scaleX\(\$\{bleedScale\.toFixed\(5\)\}\)/,
+    "paintWheel appends scaleX to notch.el.style.transform",
+  );
+});
