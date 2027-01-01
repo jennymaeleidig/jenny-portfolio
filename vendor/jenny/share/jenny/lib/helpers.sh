@@ -29,7 +29,6 @@ clean() {
   rm -f $_DIST/index.html
   rm -rf $_DIST/page/
   rm -rf $_DIST/tag/
-  rm -rf /tmp/jenny*
 }
 
 function join_by { local IFS="$1"; shift; echo "$*"; }
