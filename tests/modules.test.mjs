@@ -1468,6 +1468,136 @@ test("a project page asks the route table for its address and indexability", () 
   );
 });
 
+test("repeated route_address calls resolve from cache without re-reading vocabulary or spawning external tools", () => {
+  const vocab = mkdtempSync(join(tmpdir(), "routes-cache-vocab-"));
+  writeFileSync(join(vocab, "categories"), "games=Games\nsound=Sound\n");
+  writeFileSync(
+    join(vocab, "career-sections"),
+    "experience=Experience\nskills=Skills\n",
+  );
+
+  const output = shellIn(
+    routes,
+    `set -euo pipefail
+rm -f "${vocab}/categories" "${vocab}/career-sections"
+PATH=""
+layout_route_records() { echo "unexpected layout_route_records call" >&2; return 1; }
+route_output() { echo "unexpected route_output call" >&2; return 1; }
+printf '%s\\n' \\
+  "$(route_address home)" \\
+  "$(route_address work)" \\
+  "$(route_address work games)" \\
+  "$(route_address work sound)" \\
+  "$(route_address career)" \\
+  "$(route_address career experience)" \\
+  "$(route_address career skills)" \\
+  "$(route_address about)" \\
+  "$(route_address now)" \\
+  "$(route_address 404)"`,
+    { VOCABULARY_DIR: vocab },
+  );
+
+  assert.equal(
+    output,
+    `${[
+      "/",
+      "/work/projects/",
+      "/work/games/",
+      "/work/sound/",
+      "/work/career/",
+      "/work/career/experience/",
+      "/work/career/skills/",
+      "/about/",
+      "/now/",
+      "/404/",
+    ].join("\n")}\n`,
+  );
+
+  const unknownLayout = spawnSync(
+    "bash",
+    [
+      "-c",
+      'set -euo pipefail; source "$1"; PATH=""; route_address nonsense',
+      "_",
+      routes,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.notEqual(unknownLayout.status, 0);
+  assert.equal(unknownLayout.stderr, "error: no route for layout 'nonsense'\n");
+
+  const unknownArg = spawnSync(
+    "bash",
+    [
+      "-c",
+      'set -euo pipefail; source "$1"; PATH=""; route_address work nonsense',
+      "_",
+      routes,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.notEqual(unknownArg.status, 0);
+  assert.equal(
+    unknownArg.stderr,
+    "error: no route for layout 'work' with argument 'nonsense'\n",
+  );
+});
+
+test("changing vocabulary_dir invalidates and rebuilds the layout route cache", () => {
+  const dirA = mkdtempSync(join(tmpdir(), "routes-vocab-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "routes-vocab-b-"));
+  writeFileSync(join(dirA, "categories"), "games=Games\n");
+  writeFileSync(join(dirA, "career-sections"), "experience=Experience\n");
+  writeFileSync(join(dirB, "categories"), "robotics=Robotics\n");
+  writeFileSync(join(dirB, "career-sections"), "talks=Talks\n");
+
+  const output = shellIn(
+    routes,
+    `set -euo pipefail
+PATH=""
+printf '%s\\n' "$(route_address work games)"
+vocabulary_dir="${dirB}"
+printf '%s\\n' "$(route_address work robotics)"
+printf '%s\\n' "$(route_address career talks)"
+if route_address work games 2>/dev/null; then
+  echo "stale route survived" >&2
+  exit 1
+fi`,
+    { VOCABULARY_DIR: dirA },
+  );
+
+  assert.equal(output, "/work/games/\n/work/robotics/\n/work/career/talks/\n");
+});
+
+test("layout_route_records skips output resolution when output is not requested and handles empty vocabularies under set -u", () => {
+  const emptyVocab = mkdtempSync(join(tmpdir(), "routes-empty-vocab-"));
+  writeFileSync(join(emptyVocab, "categories"), "# no categories\n\n");
+  writeFileSync(join(emptyVocab, "career-sections"), "# no sections\n");
+
+  const output = shellIn(
+    routes,
+    `set -euo pipefail
+unset DIST
+PATH=""
+route_output() { echo "unexpected route_output call" >&2; return 1; }
+layout_route_records address layout argument`,
+    { VOCABULARY_DIR: emptyVocab },
+  );
+
+  assert.equal(
+    output,
+    `${[
+      "/\u001fhome\u001f",
+      "/work/projects/\u001fwork\u001f",
+      "/work/\u001fredirect\u001f/work/projects/",
+      "/work/career/\u001fcareer\u001f",
+      "/about/\u001fabout\u001f",
+      "/now/\u001fnow\u001f",
+      "/404/\u001f404\u001f",
+    ].join("\n")}\n`,
+  );
+});
+
 // The page head takes raw text and owns composition and escaping, so these
 // tests cross page_open rather than reading seven layouts' conventions.
 function pageHead(script, extraEnv = {}) {
