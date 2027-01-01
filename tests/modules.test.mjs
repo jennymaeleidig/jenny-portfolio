@@ -750,9 +750,8 @@ test(
       "/bin/bash",
       [
         "-c",
-        `set -u\nsource "$1"\nPATH=""\nhtml_escape "$2"`,
+        `set -u\nsource ./scripts/lib.sh\nPATH=""\nhtml_escape "$1"`,
         "modules-test",
-        lib,
         input,
       ],
       { cwd: root, encoding: "utf8" },
@@ -763,9 +762,8 @@ test(
       "/bin/bash",
       [
         "-c",
-        `set -u\nsource "$1"\nPATH=""\n_html_escape out "$2"\nprintf '%s' "$out"`,
+        `set -u\nsource ./scripts/lib.sh\nPATH=""\n_html_escape out "$1"\nprintf '%s' "$out"`,
         "modules-test",
-        lib,
         input,
       ],
       { cwd: root, encoding: "utf8" },
