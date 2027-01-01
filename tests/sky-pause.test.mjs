@@ -208,17 +208,7 @@ async function mountSky({
     setTimeout: globalThis.setTimeout,
   };
 
-  const saved = {
-    window: globalThis.window,
-    document: globalThis.document,
-    Element: globalThis.Element,
-    localStorage: globalThis.localStorage,
-    requestAnimationFrame: globalThis.requestAnimationFrame,
-    cancelAnimationFrame: globalThis.cancelAnimationFrame,
-    performance: globalThis.performance,
-  };
-
-  Object.assign(globalThis, {
+  const overrides = {
     window: win,
     document: doc,
     Element: FakeElement,
@@ -226,7 +216,21 @@ async function mountSky({
     requestAnimationFrame: raf,
     cancelAnimationFrame: caf,
     performance: { now: () => now },
-  });
+  };
+  const saved = Object.fromEntries(
+    Object.keys(overrides).map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(globalThis, key),
+    ]),
+  );
+  for (const [key, value] of Object.entries(overrides)) {
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+      enumerable: true,
+    });
+  }
 
   try {
     importCounter += 1;
@@ -278,7 +282,10 @@ async function mountSky({
       for (const fn of mediaListeners) fn();
     },
     cleanup() {
-      Object.assign(globalThis, saved);
+      for (const [key, descriptor] of Object.entries(saved)) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else delete globalThis[key];
+      }
     },
   };
 }
