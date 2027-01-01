@@ -26,6 +26,7 @@ function syncHeader(nextDocument) {
 }
 
 let controller = null;
+let activeRoute = location.pathname + location.search;
 
 function isPageLink(link, event) {
   if (
@@ -46,6 +47,15 @@ function isPageLink(link, event) {
   // A path that is not a page keeps its ordinary download/open behaviour.
   // Routes are either "/" or end in a slash.
   if (url.pathname !== "/" && !url.pathname.endsWith("/")) return false;
+  // Same-page fragment jumps (such as the skip link) keep native browser
+  // scrolling and focus behaviour.
+  if (
+    url.hash &&
+    url.pathname === location.pathname &&
+    url.search === location.search
+  ) {
+    return false;
+  }
 
   return true;
 }
@@ -95,6 +105,7 @@ async function navigate(url, { push = true, scrollY = 0 } = {}) {
     };
 
     if (push) history.pushState({ scrollY }, "", url);
+    activeRoute = location.pathname + location.search;
 
     if (viewTransitions && !reducedMotion.matches) {
       await document.startViewTransition(swap).finished;
@@ -131,6 +142,9 @@ document.addEventListener("click", (event) => {
 });
 
 window.addEventListener("popstate", (event) => {
+  const nextRoute = location.pathname + location.search;
+  if (nextRoute === activeRoute) return;
+  activeRoute = nextRoute;
   navigate(location.href, { push: false, scrollY: event.state?.scrollY ?? 0 });
 });
 
