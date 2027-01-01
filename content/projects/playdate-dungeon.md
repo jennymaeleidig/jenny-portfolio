@@ -2,7 +2,7 @@
 year: 2025
 status: study
 category: games
-cover: /assets/projects/playdate-dungeon/cover.png
+cover: /assets/projects/playdate-dungeon/cover.webp
 tags:
   - playdate
   - lua

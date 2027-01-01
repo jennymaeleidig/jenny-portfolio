@@ -2,7 +2,7 @@
 year: 2025
 status: active
 category: software
-cover: /assets/projects/x86-soundscape/cover.png
+cover: /assets/projects/x86-soundscape/cover.webp
 tags:
   - angular
   - typescript

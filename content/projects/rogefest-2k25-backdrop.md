@@ -2,7 +2,7 @@
 year: 2025
 status: shipped
 category: hardware
-cover: /assets/projects/rogefest-2k25-backdrop/cover.jpg
+cover: /assets/projects/rogefest-2k25-backdrop/cover.webp
 tags:
   - circuit bending
   - dirty mixer

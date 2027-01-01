@@ -1,6 +1,7 @@
 // The paper and the sky: CSS, palette, font and the built assets
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -97,7 +98,7 @@ test("a SKY_LEVERS=1 build carries the levers on every page", () => {
   const start = sky.indexOf("function rebuildBirds()");
   assert.ok(start >= 0, "the sky publishes a bird-only rebuild");
   const body = sky.slice(start, sky.indexOf("function stop()", start));
-  assert.match(body, /createBirdLayer\(/);
+  assert.match(body, /rebuildSceneBirds\(/);
   assert.doesNotMatch(
     body,
     /createScene|createField|createStarLayer|image\s*=|pixels\s*=|field\s*=|starLayer\s*=|offsetY\s*=/,
@@ -241,6 +242,101 @@ describe("built site", () => {
       /document\.body\.hasAttribute\("data-sky-levers"\)/,
       "the live config is published only when the build marks the body",
     );
+  });
+
+  function staticLocalImports(file) {
+    const source = readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "");
+    const specifiers = new Set();
+    for (const match of source.matchAll(
+      /(?:^|\n)\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["'](\.\/[^"']+)["']/g,
+    )) {
+      specifiers.add(match[1].slice(2));
+    }
+    return [...specifiers];
+  }
+
+  function entryModuleGraph(entries) {
+    const seen = new Set();
+    const queue = [...entries];
+    while (queue.length > 0) {
+      const mod = queue.shift();
+      if (seen.has(mod)) continue;
+      seen.add(mod);
+      for (const dep of staticLocalImports(join(root, "assets", mod))) {
+        if (!seen.has(dep)) queue.push(dep);
+      }
+    }
+    return [...seen].sort();
+  }
+
+  test("every page preloads the shared static module graph and lazy-loads sky renderers", () => {
+    const skySource = readFileSync(join(root, "assets", "sky.js"), "utf8");
+    const skyStaticImports = staticLocalImports(join(root, "assets", "sky.js"));
+    assert.equal(
+      skyStaticImports.includes("sky-renderer.mjs"),
+      false,
+      "sky.js does not statically import sky-renderer.mjs",
+    );
+    assert.equal(
+      skyStaticImports.includes("sky-webgl.mjs"),
+      false,
+      "sky.js does not statically import sky-webgl.mjs",
+    );
+    assert.match(
+      skySource,
+      /import\("\.\/sky-webgl\.mjs"\)/,
+      "sky.js dynamically imports the WebGL renderer",
+    );
+    assert.match(
+      skySource,
+      /import\("\.\/sky-renderer\.mjs"\)/,
+      "sky.js dynamically imports the CPU renderer",
+    );
+
+    const expectedGraph = entryModuleGraph(["sky.js", "theme.js", "nav.js"]);
+    for (const lazy of [
+      "sky-renderer.mjs",
+      "sky-webgl.mjs",
+      "sky-levers.mjs",
+    ]) {
+      assert.equal(
+        expectedGraph.includes(lazy),
+        false,
+        `${lazy} is excluded from the static entry module graph`,
+      );
+    }
+
+    for (const mod of expectedGraph) {
+      assert.equal(
+        statSync(join(output, "assets", mod)).isFile(),
+        true,
+        `preloaded module ${mod} is emitted`,
+      );
+    }
+
+    assert.ok(htmlFiles.length > 0, "the build emits non-redirect HTML pages");
+    for (const file of htmlFiles) {
+      const html = readFileSync(file, "utf8");
+      const head = html.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+      const preloads = [
+        ...head.matchAll(
+          /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+        ),
+      ].map((match) => match[1]);
+
+      assert.equal(
+        preloads.length,
+        new Set(preloads).size,
+        `${relative(root, file)} has no duplicate modulepreload links`,
+      );
+      assert.deepEqual(
+        [...preloads].sort(),
+        expectedGraph,
+        `${relative(root, file)} preloads the exact static entry module graph`,
+      );
+    }
   });
 
   test("the share card is the poster, unwrapped for a link preview", () => {
@@ -796,4 +892,56 @@ describe("built site", () => {
       );
     }
   });
+});
+
+test("committed project covers stay within the 1344px width cap and byte budgets", () => {
+  const MAX_COVER_WIDTH = 1344;
+  const MAX_COVER_BYTES = 160 * 1024;
+  const MAX_TOTAL_COVER_BYTES = 1_500_000;
+
+  const covers = walk(join(root, "assets", "projects"))
+    .filter((file) => /\/cover\.[^/]+$/.test(file))
+    .sort();
+  assert.ok(covers.length > 0, "committed project covers exist");
+
+  let totalBytes = 0;
+  for (const file of covers) {
+    const rel = relative(root, file);
+    const bytes = statSync(file).size;
+    totalBytes += bytes;
+
+    const dims = spawnSync(
+      "bash",
+      [
+        "-c",
+        'set -euo pipefail; source "$1"; image_dimensions "$2"',
+        "_",
+        join(root, "scripts", "image.sh"),
+        file,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(dims.status, 0, `${rel} dimensions are readable`);
+    const [width, height] = dims.stdout.trim().split(/\s+/).map(Number);
+    assert.ok(
+      Number.isInteger(width) &&
+        width > 0 &&
+        Number.isInteger(height) &&
+        height > 0,
+      `${rel} has positive integer dimensions`,
+    );
+    assert.ok(
+      width <= MAX_COVER_WIDTH,
+      `${rel} width (${width}px) exceeds ${MAX_COVER_WIDTH}px cap`,
+    );
+    assert.ok(
+      bytes <= MAX_COVER_BYTES,
+      `${rel} size (${bytes} bytes) exceeds ${MAX_COVER_BYTES}-byte per-cover budget`,
+    );
+  }
+
+  assert.ok(
+    totalBytes <= MAX_TOTAL_COVER_BYTES,
+    `total cover bytes (${totalBytes}) exceeds ${MAX_TOTAL_COVER_BYTES}-byte budget`,
+  );
 });
