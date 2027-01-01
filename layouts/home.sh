@@ -22,7 +22,7 @@ cards=$(
     printf '          <li class="card">\n'
     printf '            <a href="%s">%s</a>\n' "$(html_escape "$href")" "$(html_escape "$title")"
     printf '            <p class="meta">%s &middot; %s</p>\n' \
-      "$(html_escape "$category")" "$(html_escape "$year")"
+      "$(html_escape "$(vocabulary_label categories "$category")")" "$(html_escape "$year")"
     if [[ -n $blurb ]]; then
       printf '            <div class="card-blurb">%s</div>\n' "$blurb"
     fi
