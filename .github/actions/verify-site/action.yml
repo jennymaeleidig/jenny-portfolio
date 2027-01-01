@@ -1,5 +1,5 @@
 name: Verify site
-description: Set up Node, install dependencies, check formatting and linting, build, and test the site.
+description: Set up Node, install dependencies, check formatting and linting, build, smoke test, and test the site.
 
 runs:
   using: composite
@@ -30,6 +30,10 @@ runs:
     - name: Build
       shell: bash
       run: npm run build
+
+    - name: Smoke test production build
+      shell: bash
+      run: npm run smoke
 
     - name: Test
       shell: bash
