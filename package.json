@@ -6,9 +6,9 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint .",
+    "lint": "eslint . && npm run lint:shell",
     "lint:fix": "eslint . --fix",
-    "lint:shell": "make lint-shell",
+    "lint:shell": "./scripts/lint-shell.sh",
     "prepare": "husky",
     "smoke": "make smoke",
     "test": "make test",
@@ -19,7 +19,8 @@
       "eslint --fix",
       "prettier --write"
     ],
-    "*.{md,css,json,yml,yaml,html}": "prettier --write"
+    "*.{md,css,json,yml,yaml,html}": "prettier --write",
+    "*.sh": "./scripts/lint-shell.sh"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -36,6 +37,6 @@
     "yaml-language-server": "^2.0.0"
   },
   "engines": {
-    "node": ">=20.17"
+    "node": ">=22.22.2"
   }
 }

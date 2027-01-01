@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   build,
-  buildFixture,
   escapeRegExp,
   root,
   sharedSite,
@@ -54,7 +53,7 @@ category: software`,
     "# With Frontmatter\n\nThe body is rendered on its own.\n",
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "with-frontmatter", "index.html"),
@@ -83,7 +82,7 @@ links:
     "# All Fields\n\nProse from the same file.\n",
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "all-fields", "index.html"),
@@ -122,7 +121,7 @@ links:
     url: 'https://example.com/notes'`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "titled-links", "index.html"),
@@ -158,7 +157,7 @@ status: shipped
 category: software`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "no-links", "index.html"),
@@ -306,7 +305,7 @@ category: software`,
 Guns & roses, <3 and "quoted" text.`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "ampersands", "index.html"),

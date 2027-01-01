@@ -18,7 +18,7 @@ test:
 	node --test tests/*.test.mjs
 
 lint-shell:
-	shellcheck scripts/*.sh layouts/*.sh content/identity.sh
+	./scripts/lint-shell.sh
 
 smoke:
 	node scripts/smoke-dist.mjs $(DIST)
