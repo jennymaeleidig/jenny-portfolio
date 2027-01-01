@@ -42,6 +42,9 @@ jobs:
       - name: Build
         run: make build
 
+      - name: Smoke test production build
+        run: make smoke
+
       - name: Test
         run: make test
 
