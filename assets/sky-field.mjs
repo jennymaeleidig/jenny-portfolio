@@ -337,23 +337,25 @@ export function build({
   seed = config.seed,
   evolveScale = config.evolveScale ?? scale * EVOLVE.scaleRatio,
   margin = 0,
+  originY = 0,
+  extraRows = 0,
 }) {
   const width = cols + 2 * GUTTER + 2;
-  const height = rows + 2 * margin;
+  const height = rows + 2 * margin + extraRows;
   const periodX = Math.max(2, Math.round((width * cellPx) / scale));
   const stepX = periodX / width;
   const stepY = cellPx / scale;
   const data = new Float32Array(width * height);
 
-  // Row `margin` is lattice row 0, so the band the page shows is the same sky
-  // with or without a margin, whichever way the lift goes.
+  // Row `margin` is lattice row `originY`, so the band the page shows is the
+  // same sky with or without a margin, whichever way the lift goes.
   buildFbmGrid({
     output: data,
     width,
     height,
     stepX,
     stepY,
-    yOffset: margin,
+    yOffset: margin - originY,
     seed,
     periodX,
     octaves: 3,
@@ -393,6 +395,7 @@ export function build({
     rows,
     height,
     margin,
+    originY,
     periodX,
     evolvePeriod,
     evolvePeriodY,

@@ -270,6 +270,18 @@ test("buildField matches direct fbm evaluation bit-for-bit", () => {
       seed: 421,
       margin: 18,
     },
+    {
+      name: "baked originY and extraRows without margin",
+      cols: 48,
+      rows: 32,
+      cellPx: 2.5,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 0,
+      originY: -88,
+      extraRows: 1,
+    },
   ];
 
   for (const spec of cases) {
@@ -279,6 +291,7 @@ test("buildField matches direct fbm evaluation bit-for-bit", () => {
       height,
       rows,
       margin,
+      originY,
       periodX,
       evolvePeriod,
       evolvePeriodY,
@@ -292,7 +305,7 @@ test("buildField matches direct fbm evaluation bit-for-bit", () => {
     const expectedData = new Float32Array(width * height);
     for (let y = 0; y < height; y += 1) {
       const row = y * width;
-      const vy = (y - margin) * stepY;
+      const vy = (y + originY - margin) * stepY;
       for (let x = 0; x < width; x += 1) {
         expectedData[row + x] = fbm(x * stepX, vy, seed, periodX);
       }
@@ -1700,4 +1713,79 @@ test("copy values pins the shipped seeds, not the live visit", () => {
   assert.match(text, /^ {2}seed: 12,$/m);
   assert.match(text, /^ {2}birdSeed: 19,$/m);
   assert.doesNotMatch(text, /987654|123456/, "the live seeds do not leak");
+});
+
+test("createScene with pannable: false allocates exact rows and matches pannable: true pixel-for-pixel", () => {
+  const cols = 48;
+  const rows = 32;
+
+  for (const cellPx of [1, 2, 4, 1.5, 2.5, 3, 4 / 3]) {
+    const pannable = createScene({
+      config: SKY_DEFAULTS,
+      cols,
+      rows,
+      cellPx,
+      pannable: true,
+    });
+    const baked = createScene({
+      config: SKY_DEFAULTS,
+      cols,
+      rows,
+      cellPx,
+      pannable: false,
+    });
+
+    const rawOffset = SKY_DEFAULTS.offsetY / cellPx;
+    const expectedExtra = Number.isInteger(rawOffset) ? 0 : 1;
+
+    assert.equal(baked.field.margin, 0, `cellPx ${cellPx} has no margin`);
+    assert.equal(
+      baked.field.rows,
+      rows,
+      `cellPx ${cellPx} preserves visible rows`,
+    );
+    assert.equal(
+      baked.field.height,
+      rows + expectedExtra,
+      `cellPx ${cellPx} allocates ${rows + expectedExtra} rows`,
+    );
+    assert.equal(
+      baked.field.originY,
+      Math.floor(rawOffset),
+      `cellPx ${cellPx} bakes integer originY`,
+    );
+    assert.equal(
+      baked.offsetY,
+      rawOffset - Math.floor(rawOffset),
+      `cellPx ${cellPx} keeps only fractional remainder`,
+    );
+
+    for (const state of [
+      { time: 0, offset: 0, dark: false },
+      { time: 4.2, offset: 11.5, dark: true },
+    ]) {
+      const expected = renderFrame({
+        field: pannable.field,
+        config: SKY_DEFAULTS,
+        offsetY: pannable.offsetY,
+        starLayer: pannable.starLayer,
+        birdLayer: pannable.birdLayer,
+        ...state,
+      });
+      const actual = renderFrame({
+        field: baked.field,
+        config: SKY_DEFAULTS,
+        offsetY: baked.offsetY,
+        starLayer: baked.starLayer,
+        birdLayer: baked.birdLayer,
+        ...state,
+      });
+
+      assert.deepEqual(
+        [...actual],
+        [...expected],
+        `cellPx ${cellPx} dark=${state.dark} renders pixel-identically`,
+      );
+    }
+  }
 });
