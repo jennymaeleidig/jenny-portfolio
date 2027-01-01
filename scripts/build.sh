@@ -67,7 +67,6 @@ export BLOG_HOST=$(printf '%q' "$portfolio")
 export SITE_HOST=$(printf '%q' "$portfolio")
 export BLOG_TITLE=$(printf '%q' "$site_name")
 export POSTS_PER_PAGE=1000
-export SUPPRESS_UTILS_WARN=1
 export DIST=$(printf '%q' "$dist")
 export LAYOUT_DIR=$(printf '%q' "$root/layouts")
 export SITE_ROOT=$(printf '%q' "$root")
