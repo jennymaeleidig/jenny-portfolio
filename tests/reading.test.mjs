@@ -2,10 +2,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DARK, THEME_STORAGE_KEY } from "../assets/theme-core.mjs";
+import { createNavController } from "../assets/nav-controller.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import {
+  FakeDocument,
+  FakeElement,
+  FakeEvent,
+  createBrowserEnv,
+} from "./support/dom.mjs";
 import {
   SITE_HOST,
   articleSlugs,
@@ -106,9 +113,77 @@ test("every page carries its content without JavaScript", () => {
   }
 });
 
-test("client-side navigation is a progressive enhancement", () => {
+function setupNav({
+  url = "https://example.com/",
+  pages = {},
+  fetchImpl = null,
+} = {}) {
+  const env = createBrowserEnv({ url });
+  const header = new FakeElement("header", { className: "site-header" });
+  header.append(new FakeElement("a", { href: "/", textContent: "Home" }));
+  const main = new FakeElement("main");
+  main.append(new FakeElement("p", { textContent: "Initial" }));
+  env.document.body.append(header, main);
+  env.document.title = "Home";
+
+  const fetchCalls = [];
+  const fetch =
+    fetchImpl ??
+    (async (targetUrl, options) => {
+      fetchCalls.push({ url: targetUrl, options });
+      const key = new URL(targetUrl, env.location.href).pathname;
+      const entry = pages[key];
+      if (!entry) {
+        return { ok: false, status: 404, text: async () => "" };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(entry),
+      };
+    });
+
+  class FakeDOMParser {
+    parseFromString(serialized) {
+      const parsed = JSON.parse(serialized);
+      const doc = new FakeDocument();
+      doc.title = parsed.title ?? "";
+      if (parsed.headerText !== undefined) {
+        const nextHeader = new FakeElement("header", {
+          className: "site-header",
+        });
+        nextHeader.append(
+          new FakeElement("span", { textContent: parsed.headerText }),
+        );
+        doc.body.append(nextHeader);
+      }
+      if (parsed.mainText !== undefined) {
+        const nextMain = new FakeElement("main");
+        nextMain.append(new FakeElement("p", { textContent: parsed.mainText }));
+        doc.body.append(nextMain);
+      }
+      return doc;
+    }
+  }
+
+  const controller = createNavController({
+    document: env.document,
+    window: env.window,
+    history: env.history,
+    location: env.location,
+    fetch,
+    DOMParser: FakeDOMParser,
+    Event: env.Event,
+    Element: env.Element,
+    setTimeout: env.window.setTimeout,
+    clearTimeout: env.window.clearTimeout,
+  });
+
+  return { env, header, main, fetchCalls, controller };
+}
+
+test("client-side navigation is a progressive enhancement", async () => {
   const home = readFileSync(join(output, "index.html"), "utf8");
-  const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
 
   assert.match(
     home,
@@ -118,44 +193,155 @@ test("client-side navigation is a progressive enhancement", () => {
     home,
     /<script type="module" src="\/assets\/theme\.js"><\/script>/,
   );
-  assert.match(nav, /history\.pushState/);
-  assert.match(nav, /location\.assign\(url\)/);
+
+  const { env, header, main, fetchCalls, controller } = setupNav({
+    pages: {
+      "/about/": {
+        title: "About",
+        headerText: "About header",
+        mainText: "About body",
+      },
+    },
+  });
+
+  let themeSyncs = 0;
+  env.document.addEventListener("theme-sync", () => {
+    themeSyncs += 1;
+  });
+
+  await controller.navigate("https://example.com/about/");
+
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(env.document.title, "About");
+  assert.equal(main.childNodes[0].textContent, "About body");
+  assert.equal(header.childNodes[0].textContent, "About header");
+  assert.equal(themeSyncs, 1);
+  assert.equal(main.getAttribute("tabindex"), "-1");
+  assert.deepEqual(main.focusCalls, [{ preventScroll: true }]);
+  assert.equal(env.historyCalls.pushState.length, 1);
+  assert.equal(env.historyCalls.pushState[0].url, "https://example.com/about/");
+
+  // A failed fetch falls back to ordinary browser navigation.
+  await controller.navigate("https://example.com/missing/");
+  assert.deepEqual(env.assignedUrls, ["https://example.com/missing/"]);
+
+  // An aborted request does not trigger location.assign.
+  const aborted = setupNav({
+    fetchImpl: async () => {
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      throw error;
+    },
+  });
+  await aborted.controller.navigate("https://example.com/about/");
+  assert.deepEqual(aborted.env.assignedUrls, []);
 });
 
-test("navigation remembers the scroll position Back should restore", () => {
-  const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
+test("navigation remembers the scroll position Back should restore", async () => {
+  const { env, controller } = setupNav({
+    url: "https://example.com/",
+    pages: {
+      "/about/": { title: "About", mainText: "About body" },
+      "/": { title: "Home", mainText: "Home body" },
+    },
+  });
 
-  assert.match(
-    nav,
-    /window\.addEventListener\(\s*"scroll",[\s\S]*?setTimeout\(rememberScroll, 100\)/,
-    "scrolling remembers the current entry",
+  // Initial load saves the current scroll position.
+  assert.equal(env.historyCalls.replaceState.length, 1);
+  assert.deepEqual(env.history.state, { scrollY: 0 });
+
+  // Scrolling debounces replaceState while preserving other state fields.
+  env.history.state = { custom: "keep", scrollY: 0 };
+  env.window.scrollY = 240;
+  env.window.dispatchEvent(new FakeEvent("scroll"));
+  assert.equal(env.pendingTimers(), 1);
+  env.flushTimers();
+  assert.deepEqual(env.history.state, { custom: "keep", scrollY: 240 });
+
+  // Clicking a page link remembers scroll before navigating and resets to 0.
+  const link = new FakeElement("a", { href: "https://example.com/about/" });
+  env.document.body.append(link);
+  env.window.scrollY = 360;
+  const click = new FakeEvent("click", { target: link });
+  env.document.dispatchEvent(click);
+  assert.equal(click.defaultPrevented, true);
+  assert.deepEqual(
+    env.historyCalls.replaceState[env.historyCalls.replaceState.length - 1]
+      .state,
+    { custom: "keep", scrollY: 360 },
   );
-  assert.match(
-    nav,
-    /history\.replaceState\(\{ \.\.\.history\.state, scrollY: window\.scrollY \}, ""\)/,
-    "the remembered state keeps the entry's other fields",
+
+  // Wait for the microtask chain of navigate() to complete.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(env.scrollCalls[env.scrollCalls.length - 1], [0, 0]);
+
+  // popstate restores the saved offset without pushing a new history entry.
+  const pushCount = env.historyCalls.pushState.length;
+  env.location.href = "https://example.com/";
+  env.window.dispatchEvent(
+    new FakeEvent("popstate", { state: { scrollY: 360 } }),
   );
-  assert.match(
-    nav,
-    /rememberScroll\(\);\s*navigate\(link\.href\);/,
-    "a click saves the page being left",
-  );
-  assert.match(
-    nav,
-    /event\.state\?\.scrollY \?\? 0/,
-    "popstate reads the target entry's offset",
-  );
-  assert.match(nav, /window\.scrollTo\(0, scrollY\)/);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(env.historyCalls.pushState.length, pushCount);
+  assert.deepEqual(env.scrollCalls[env.scrollCalls.length - 1], [0, 360]);
+
+  // Print opens closed <details> and restores them afterwards.
+  const closedDetails = new FakeElement("details", { open: false });
+  const openDetails = new FakeElement("details", { open: true });
+  env.document.body.append(closedDetails, openDetails);
+  env.window.dispatchEvent(new FakeEvent("beforeprint"));
+  assert.equal(closedDetails.open, true);
+  assert.equal(openDetails.open, true);
+  env.window.dispatchEvent(new FakeEvent("afterprint"));
+  assert.equal(closedDetails.open, false);
+  assert.equal(openDetails.open, true);
+
+  controller.destroy();
 });
 
-test("the link to the page already on screen is a no-op, not a reload", () => {
-  const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
+test("same-page hash links keep browser navigation while identical URLs are no-ops", () => {
+  const { env, fetchCalls } = setupNav({
+    url: "https://example.com/about/",
+  });
 
-  assert.match(
-    nav,
-    /url\.pathname === location\.pathname && url\.search === location\.search\)\s*return;/,
-    "the click handler stops before navigating to the current URL",
+  // Clicking the exact current URL without a hash change is a no-op.
+  const sameUrl = new FakeElement("a", {
+    href: "https://example.com/about/",
+  });
+  env.document.body.append(sameUrl);
+  const sameUrlClick = new FakeEvent("click", { target: sameUrl });
+  env.document.dispatchEvent(sameUrlClick);
+  assert.equal(
+    sameUrlClick.defaultPrevented,
+    true,
+    "clicking the exact current URL prevents reload",
   );
+  assert.equal(fetchCalls.length, 0, "the current URL is not refetched");
+
+  // Clicking a same-page #hash link preserves default browser navigation.
+  const hashLink = new FakeElement("a", {
+    href: "https://example.com/about/#bio",
+  });
+  env.document.body.append(hashLink);
+  const hashClick = new FakeEvent("click", { target: hashLink });
+  env.document.dispatchEvent(hashClick);
+  assert.equal(
+    hashClick.defaultPrevented,
+    false,
+    "same-page fragment links let the browser handle anchor navigation",
+  );
+  assert.equal(fetchCalls.length, 0, "same-page fragment links do not fetch");
+
+  // Clicking the exact same #hash already in the URL is a no-op.
+  env.location.href = "https://example.com/about/#bio";
+  const sameHashClick = new FakeEvent("click", { target: hashLink });
+  env.document.dispatchEvent(sameHashClick);
+  assert.equal(
+    sameHashClick.defaultPrevented,
+    true,
+    "clicking the identical URL and hash is a no-op",
+  );
+  assert.equal(fetchCalls.length, 0);
 });
 
 test("visited links carry no treatment of their own", () => {
