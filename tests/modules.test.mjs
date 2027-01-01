@@ -8,16 +8,16 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { withTempDir } from "./support/site.mjs";
 
 // The shell modules are tested through the same interface a layout crosses:
 // source the module, call the accessor, read the output.
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(import.meta.dirname, "..");
 const lib = join(root, "scripts", "lib.sh");
 const identity = join(root, "scripts", "identity.sh");
 const projects = join(root, "scripts", "projects.sh");
@@ -901,6 +901,154 @@ test("an unknown project field is an error, not an empty column", (t) => {
   assert.throws(() =>
     shellIn(projects, "project_show alpha href", { META_DIR: dir }),
   );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug nonsense", { META_DIR: dir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug links", { META_DIR: dir }),
+  );
+});
+
+test("project_records projects from the staged catalogue index and falls back to raw sidecars when missing or stale", (t) => {
+  const work = withTempDir(t, "projects-staged-");
+  const contentDir = join(work, "content");
+  const stagingDir = join(work, "staging");
+  const metaDir = join(work, "meta");
+  mkdirSync(contentDir);
+  mkdirSync(stagingDir);
+  mkdirSync(metaDir);
+
+  writeFileSync(
+    join(contentDir, "pinned-two.md"),
+    "---\nyear: 2020\nstatus: shipped\ncategory: games\norder: 2\n---\n\n# Pinned Two\n\nSecond pinned project.\n",
+  );
+  writeFileSync(
+    join(contentDir, "pinned-one.md"),
+    "---\nyear: 2019\nstatus: shipped\ncategory: software\norder: 1\n---\n\n# Pinned One\n\nFirst pinned project.\n",
+  );
+  writeFileSync(
+    join(contentDir, "zeta-2026.md"),
+    "---\nyear: 2026\nstatus: shipped\ncategory: software\nfeatured: true\n---\n\n# Zeta\n\nNewest software.\n",
+  );
+  writeFileSync(
+    join(contentDir, "essay-2026.md"),
+    "---\nyear: 2026\nstatus: shipped\ncategory: articles\npublication: https://example.com/essay\n---\n\n# Essay\n\nAn external article.\n",
+  );
+  writeFileSync(
+    join(contentDir, "older-2024.md"),
+    "---\nyear: 2024\nstatus: shipped\ncategory: games\n---\n\n# Older\n\nOlder game.\n",
+  );
+
+  execFileSync(
+    join(root, "scripts", "stage.sh"),
+    [contentDir, stagingDir, metaDir, root],
+    { cwd: root, encoding: "utf8" },
+  );
+
+  const indexPath = join(metaDir, ".catalogue.usv");
+  assert.equal(
+    existsSync(indexPath),
+    true,
+    "stage.sh must write .catalogue.usv",
+  );
+  assert.equal(
+    readFileSync(indexPath, "utf8").includes("/projects/"),
+    false,
+    "the staged catalogue index must not store route addresses",
+  );
+
+  const expected =
+    [
+      "2019\u001fpinned-one\u001ftrue\u001f1\u001fsoftware\u001f",
+      "2020\u001fpinned-two\u001ftrue\u001f2\u001fgames\u001f",
+      "2026\u001fessay-2026\u001ffalse\u001f\u001farticles\u001fhttps://example.com/essay",
+      "2026\u001fzeta-2026\u001ftrue\u001f\u001fsoftware\u001f",
+      "2024\u001folder-2024\u001ftrue\u001f\u001fgames\u001f",
+    ].join("\n") + "\n";
+
+  // Fast path: staged index projection in arbitrary caller order.
+  assert.equal(
+    shellIn(
+      projects,
+      "project_records year slug publishable order category publication",
+      { META_DIR: metaDir },
+    ),
+    expected,
+  );
+
+  // Unknown field validation must still fail when the staged index is present.
+  assert.throws(() =>
+    shellIn(projects, "project_records slug nonsense", { META_DIR: metaDir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug tags", { META_DIR: metaDir }),
+  );
+
+  // Stale index fallback: a sidecar newer than .catalogue.usv bypasses the index.
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(indexPath, past, past);
+  projectSidecar(metaDir, "fresh-top", {
+    META_YEAR: "2018",
+    META_ORDER: "0",
+    META_CATEGORY: "hardware",
+  });
+  const staleRows = shellIn(projects, "project_records slug order category", {
+    META_DIR: metaDir,
+  });
+  assert.equal(
+    staleRows.split("\n")[0],
+    "fresh-top\u001f0\u001fhardware",
+    "a sidecar newer than .catalogue.usv must trigger the fallback scan",
+  );
+
+  // Missing index fallback: deleting .catalogue.usv and the extra sidecar matches staged order.
+  rmSync(indexPath);
+  rmSync(join(metaDir, "fresh-top.sh"));
+  assert.equal(
+    shellIn(
+      projects,
+      "project_records year slug publishable order category publication",
+      { META_DIR: metaDir },
+    ),
+    expected,
+  );
+});
+
+test("project_row_records filters by --category without altering href resolution", (t) => {
+  const dir = projectDir(t);
+  projectSidecar(dir, "article", {
+    META_CATEGORY: "articles",
+    META_PUBLICATION: "'https://example.com/article'",
+  });
+  projectSidecar(dir, "tool", { META_CATEGORY: "software" });
+  projectSidecar(dir, "game", { META_CATEGORY: "games" });
+  const dist = withTempDir(t, "routes-category-");
+
+  assert.equal(
+    shellIn(
+      routes,
+      "project_row_records --category software href slug category",
+      {
+        META_DIR: dir,
+        DIST: dist,
+      },
+    ),
+    "/projects/tool/\u001ftool\u001fsoftware\n",
+  );
+  assert.equal(
+    shellIn(routes, "project_row_records --category articles href slug", {
+      META_DIR: dir,
+      DIST: dist,
+    }),
+    "https://example.com/article\u001farticle\n",
+  );
+  assert.equal(
+    shellIn(routes, 'project_row_records --category "" slug', {
+      META_DIR: dir,
+      DIST: dist,
+    }),
+    "article\ngame\ntool\n",
+  );
 });
 
 // A career entry on disk, so the career module is read the way the layout
@@ -1009,6 +1157,87 @@ test("an unknown career field fails, naming the file", (t) => {
       );
       return /typo\.md/.test(String(failure.stderr ?? failure.message));
     },
+  );
+});
+
+test("non-scalar and malformed career frontmatter lines fail, naming the file", (t) => {
+  const cases = [
+    [
+      "experience",
+      "list-field",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\ntags:\n  - bash",
+    ],
+    [
+      "experience",
+      "nested-map",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nmeta:\n  team: platform",
+    ],
+    [
+      "experience",
+      "links-list",
+      'employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nlinks:\n  - title: "Site"\n    url: "https://example.com"',
+    ],
+    [
+      "experience",
+      "malformed-line",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nnot valid yaml",
+    ],
+    [
+      "education",
+      "edu-list",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nhonors:\n  - Dean's List",
+    ],
+    [
+      "education",
+      "edu-map",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nmeta:\n  track: systems",
+    ],
+    [
+      "education",
+      "edu-malformed",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nnot valid yaml",
+    ],
+  ];
+
+  for (const [section, name, frontmatter] of cases) {
+    const dir = withTempDir(t, `career-${name}-`);
+    careerEntry(dir, section, name, frontmatter);
+
+    assert.throws(
+      () => shellIn(career, `career_section_records ${section} "${dir}"`),
+      (error) => {
+        const failure = /** @type {{ stderr?: string, message?: string }} */ (
+          error
+        );
+        return new RegExp(`${name}\\.md`).test(
+          String(failure.stderr ?? failure.message),
+        );
+      },
+      `${section}/${name}.md must fail validation`,
+    );
+  }
+});
+
+test("date_label prints out-of-range YYYY-MM months and freeform dates unchanged", (t) => {
+  assert.equal(shellIn(career, `date_label "2024-00"`), "2024-00");
+  assert.equal(shellIn(career, `date_label "2024-13"`), "2024-13");
+  assert.equal(shellIn(career, `date_label "Spring 2024"`), "Spring 2024");
+  assert.equal(shellIn(career, `date_label "2024-01"`), "January 2024");
+  assert.equal(shellIn(career, `date_label "2024-12"`), "December 2024");
+  assert.equal(shellIn(career, `date_label "2024"`), "2024");
+  assert.equal(shellIn(career, `date_label "present"`), "Present");
+  assert.equal(shellIn(career, `date_label ""`), "Present");
+
+  const dir = withTempDir(t, "career-dates-");
+  careerEntry(
+    dir,
+    "education",
+    "fallback-dates",
+    "institution: Example College\nlocation: Richmond, VA\ndegree: BS\nstart: 2024-00\nend: 2024-13",
+  );
+  assert.equal(
+    shellIn(career, `career_section_records education "${dir}"`),
+    "disclosure\u001fBS - Example College\u001fRichmond, VA\u001f2024-00 – 2024-13\u001f\u001f\n",
   );
 });
 
@@ -1248,12 +1477,13 @@ test("a project page asks the route table for its address and indexability", (t)
 
 // The page head takes raw text and owns composition and escaping, so these
 // tests cross page_open rather than reading seven layouts' conventions.
-function pageHead(t, script) {
+function pageHead(t, script, extraEnv = {}) {
   return shellIn(shellModule, script, {
     SITE_ROOT: root,
     SITE_HOST: "https://example.com",
     DIST: withTempDir(t, "page-head-dist-"),
     IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+    ...extraEnv,
   });
 }
 
@@ -1306,4 +1536,38 @@ test("a page head escapes HTML metacharacters in canonical and og:url addresses"
     false,
     "canonical and og:url must not allow attribute injection",
   );
+});
+
+test("page_open emits standard /assets/ links even when ASSET_BASE or STYLESHEET is set", (t) => {
+  const page = pageHead(
+    t,
+    `page_open "Example Site" home "Test Tagline" / true`,
+    {
+      ASSET_BASE: "/custom-assets",
+      STYLESHEET: "/custom-assets/custom.css",
+    },
+  );
+  assert.match(
+    page,
+    /<meta property="og:image" content="https:\/\/example\.com\/assets\/sky-poster\.png">/,
+  );
+  assert.match(
+    page,
+    /<meta name="twitter:image" content="https:\/\/example\.com\/assets\/sky-poster\.png">/,
+  );
+  assert.match(
+    page,
+    /<link rel="icon" href="\/assets\/favicon\.png" type="image\/png">/,
+  );
+  assert.match(
+    page,
+    /<link rel="preload" href="\/assets\/fonts\/CommitMonoV143-VF\.woff2" as="font" type="font\/woff2" crossorigin>/,
+  );
+  assert.match(page, /<link rel="stylesheet" href="\/assets\/reset\.css">/);
+  assert.match(page, /<link rel="stylesheet" href="\/assets\/site\.css">/);
+  assert.match(
+    page,
+    /<noscript><img class="sky-poster" src="\/assets\/sky-poster\.svg" alt="" width="1440" height="900"><\/noscript>/,
+  );
+  assert.doesNotMatch(page, /\/custom-assets/);
 });

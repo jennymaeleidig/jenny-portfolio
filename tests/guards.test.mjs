@@ -73,6 +73,35 @@ colour: blue
   );
 });
 
+test("the build fails, naming the file, on a non-scalar career field", (t) => {
+  const career = withTempDir(t, "portfolio-career-list-");
+  mkdirSync(join(career, "experience"), { recursive: true });
+  writeFileSync(
+    join(career, "experience", "non-scalar.md"),
+    `---
+employer: Captech
+location: Richmond, VA
+title: Engineer
+start: 2020
+end: 2021
+tags:
+  - bash
+---
+`,
+  );
+  const dist = withTempDir(t, "portfolio-career-list-dist-");
+
+  assert.throws(
+    () => build(dist, { CAREER_DIR: career }),
+    (error) => {
+      const failure = /** @type {{ stderr?: string, message?: string }} */ (
+        error
+      );
+      return /non-scalar\.md/.test(String(failure.stderr ?? failure.message));
+    },
+  );
+});
+
 test("the build fails on a filename jenny would eval unsafely", (t) => {
   const content = withTempDir(t, "portfolio-filename-");
   const dist = withTempDir(t, "portfolio-filename-dist-");
