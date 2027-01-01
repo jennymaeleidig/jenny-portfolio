@@ -30,7 +30,15 @@ import {
   transitionMix,
   updateStarGains,
 } from "../assets/sky-core.mjs";
-import { build as buildField } from "../assets/sky-field.mjs";
+import {
+  EVOLVE_DRIFT_X,
+  SKY_BIAS_SCALE,
+  WARP_CELLS_MAX,
+  WARP_ROW_FREQUENCY,
+  WARP_SPEED_MAX,
+  build as buildField,
+  wrap,
+} from "../assets/sky-field.mjs";
 import {
   birdKinematics,
   build as buildBirdLayer,
@@ -38,7 +46,15 @@ import {
 import { defaultsText } from "../assets/sky-levers.mjs";
 import { build as buildStar } from "../assets/sky-stars.mjs";
 import { createCpuRenderer } from "../assets/sky-renderer.mjs";
-import { TURN_MS } from "../assets/wheel-core.mjs";
+import {
+  clamp01 as skyClamp01,
+  smoothstep as skySmoothstep,
+} from "../assets/sky-tone.mjs";
+import {
+  TURN_MS,
+  clamp01 as wheelClamp01,
+  smoothstep as wheelSmoothstep,
+} from "../assets/wheel-core.mjs";
 
 function rawToneIndex(value, bandThresholds, dither, bayer) {
   let q = 0;
@@ -1707,6 +1723,40 @@ test("copy values renders every shipped key, the bird layer's included", () => {
   assert.match(text, /^ {2}l1Count: 5,$/m);
   assert.match(text, /^ {2}l2Spread: 0.64,$/m);
   assert.match(text, /^ {2}mode: "frame",$/m);
+});
+
+test("wrap maps positive and negative inputs into [0, period)", () => {
+  assert.equal(wrap(0, 10), 0);
+  assert.equal(wrap(3, 10), 3);
+  assert.equal(wrap(10, 10), 0);
+  assert.equal(wrap(23, 10), 3);
+  assert.equal(wrap(-1, 10), 9);
+  assert.equal(wrap(-10, 10), 0);
+  assert.ok(Object.is(wrap(-10, 10), 0), "negative multiple wraps to +0");
+  assert.equal(wrap(-23, 10), 7);
+  assert.ok(Math.abs(wrap(-0.25, 4) - 3.75) < 1e-12);
+  assert.ok(Math.abs(wrap(5.5, 4) - 1.5) < 1e-12);
+});
+
+test("sky-field exports the shared drift, warp, and sky bias constants", () => {
+  assert.equal(EVOLVE_DRIFT_X, 42);
+  assert.equal(SKY_BIAS_SCALE, 0.7);
+  assert.equal(WARP_CELLS_MAX, 14);
+  assert.equal(WARP_SPEED_MAX, 0.8);
+  assert.equal(WARP_ROW_FREQUENCY, 0.055);
+});
+
+test("sky-tone re-exports clamp01 and smoothstep from wheel-core", () => {
+  assert.equal(skyClamp01, wheelClamp01);
+  assert.equal(skySmoothstep, wheelSmoothstep);
+  assert.equal(smoothstep, wheelSmoothstep);
+
+  for (const input of [-2, -0.01, 0, 0.25, 0.5, 0.75, 1, 1.5]) {
+    assert.equal(skyClamp01(input), wheelClamp01(input));
+    assert.equal(skySmoothstep(input), wheelSmoothstep(input));
+  }
+  assert.ok(Number.isNaN(skyClamp01(Number.NaN)));
+  assert.ok(Number.isNaN(skySmoothstep(Number.NaN)));
 });
 
 test("copy values pins the shipped seeds, not the live visit", () => {
