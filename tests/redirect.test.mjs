@@ -41,16 +41,17 @@ test("redirect layout emits meta refresh, canonical URL, noindex, and fallback l
   assert.match(html, /<a href="\/work\/projects\/">Continue<\/a>/);
 });
 
-test("redirect layout falls back to BLOG_HOST when SITE_HOST is unset", () => {
+test("redirect layout does not fall back to BLOG_HOST when SITE_HOST is unset", () => {
   const result = runRedirect(["/old/", "false", "/new/"], {
     BLOG_HOST: "https://blog.example.com/",
   });
 
-  assert.equal(result.status, 0, `redirect.sh failed: ${result.stderr}`);
-  assert.match(
-    result.stdout,
-    /<link rel="canonical" href="https:\/\/blog\.example\.com\/new\/">/,
+  assert.notEqual(
+    result.status,
+    0,
+    "redirect.sh must fail when SITE_HOST is unset even if BLOG_HOST is set",
   );
+  assert.match(result.stderr, /SITE_HOST is required/);
 });
 
 test("redirect layout escapes HTML metacharacters in route, target, and host", () => {
@@ -83,12 +84,8 @@ test("redirect layout exits non-zero for indexable redirects, missing host, or m
   assert.match(indexable.stderr, /must not be indexable/);
 
   const noHost = runRedirect(["/work/", "false", "/work/projects/"]);
-  assert.notEqual(
-    noHost.status,
-    0,
-    "a redirect without SITE_HOST or BLOG_HOST must fail",
-  );
-  assert.match(noHost.stderr, /SITE_HOST or BLOG_HOST is required/);
+  assert.notEqual(noHost.status, 0, "a redirect without SITE_HOST must fail");
+  assert.match(noHost.stderr, /SITE_HOST is required/);
 
   for (const args of [[], ["/work/"], ["/work/", "false"]]) {
     const missing = runRedirect(args, { SITE_HOST: "https://example.com" });

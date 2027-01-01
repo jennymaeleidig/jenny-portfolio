@@ -30,9 +30,10 @@ order: <n>
 - `category` — `games`, `sound`, `hardware`, `software`, `articles`. Each
   builds `/work/<category>/`. `articles` has no page of its own: its catalogue
   row links straight out, so it needs a `publication`.
-- `cover` — absolute from `/`, and the file must exist. Project images live
-  under `assets/projects/<slug>/`. Export them by hand; the build does no image
-  processing.
+- `cover` — must start with `/assets/`, omit `..`, control characters, and
+  trailing `/`, and resolve canonically to a regular file inside `assets/`.
+  Project images live under `assets/projects/<slug>/`. Export them by hand; the
+  build does no image processing.
 - `tags` — free-form. The only place tools and techniques are named.
 - `links` — a list of titled `http(s)` links, printed in the order written.
   Each link has a `title` and a `url`, both quoted YAML scalars. There is no
@@ -82,10 +83,12 @@ publication: <url>
   the page is designed around.
 
 `scripts/stage.sh` fails the build naming the file on an unknown key or value, a
-missing required field, a missing cover, a `publication` on a project that
-should have a page, a link that is not a title/url pair, a title or URL that is
-not one quoted YAML scalar, a link URL that is not `http(s)`, or a filename
-jenny can't `eval`.
+missing required field, an invalid `cover` path, a `publication` on a project
+that should have a page, a link that is not a title/url pair, a title or URL
+that is not one quoted YAML scalar, a link URL that is not `http(s)`, control
+characters in frontmatter scalars, tags, links, or titles, a multi-line or
+control-character blurb, a column-0 `^[Tt]ags: ` line in a non-article body, or
+a filename outside `^[a-z0-9-]+$`.
 
 ## Vocabulary
 
@@ -100,12 +103,12 @@ categories        games, sound, hardware, software, articles
 career-sections   experience, volunteering, education, skills
 ```
 
-Each line is `word=Label`, where the label is what the page prints. `#` starts a
-comment. Adding a status or category word is a one-line change here and needs no
-code; the build reads the files, so the catalogue's category filter, the
-category routes and `scripts/stage.sh`'s validation all follow. Order in a file
-is the order the site shows: the catalogue's category filter and the career
-filter both read it.
+Each line is `word=Label`, where `word` must match `^[a-z0-9-]+$` and the label
+is what the page prints. `#` starts a comment. Adding a status or category word
+is a one-line change here and needs no code; the build reads the files, so the
+catalogue's category filter, the category routes and `scripts/stage.sh`'s
+validation all follow. Order in a file is the order the site shows: the
+catalogue's category filter and the career filter both read it.
 
 The exception is `articles`, which the build treats specially — no page of its
 own, a `publication` instead — so a category that should behave like an article
@@ -113,10 +116,14 @@ is a code change, not a line here.
 
 ## Body
 
-The body carries a `# Title` line; the build takes the first one. The title is
-the H1 rather than frontmatter because jenny reads the H1.
+The body carries a `# Title` line; the build takes the first one, and it cannot
+contain ASCII control characters. The title is the H1 rather than frontmatter
+because jenny reads the H1.
 
 The first paragraph is the blurb: the catalogue row and the featured card. Write
-it to stand alone.
+it to stand alone. The rendered blurb must stay single-line and free of ASCII
+control characters.
 
-The rest is the page's prose, in CommonMark plus tables and autolinks.
+The rest is the page's prose, in CommonMark plus tables and autolinks. For
+non-article projects, the body cannot contain a column-0 `^[Tt]ags: ` line, even
+inside fenced code blocks (articles do not stage a body file for jenny).

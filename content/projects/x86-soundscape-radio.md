@@ -2,7 +2,7 @@
 year: 2025
 status: archived
 category: hardware
-cover: /assets/projects/x86-soundscape-radio/cover.jpg
+cover: /assets/projects/x86-soundscape-radio/cover.webp
 tags:
   - raspberry pi
   - icecast
