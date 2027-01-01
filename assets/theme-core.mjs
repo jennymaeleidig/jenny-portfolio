@@ -77,6 +77,7 @@ function collectDeclared(rules, selector, tokens, applies, declared) {
     if (
       rule.style &&
       rule.selectorText &&
+      rule.selectorText.includes(selector) &&
       selectorList(rule.selectorText).includes(selector)
     ) {
       for (const token of tokens) {
