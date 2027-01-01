@@ -10,6 +10,7 @@
     "lint:fix": "eslint . --fix",
     "lint:shell": "./scripts/lint-shell.sh",
     "prepare": "husky",
+    "smoke": "make smoke",
     "test": "make test",
     "build": "make build"
   },
