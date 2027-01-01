@@ -44,9 +44,11 @@ not a replacement.
 The kernel duplicates only the per-frame pass: sample the field, stretch the
 contrast, dither, quantise to the ramp, tint the stars, stamp the bird layer. It
 does not duplicate the integer hash, the value noise, the fBm build, the star
-layout or the bird layer's layout: those are baked on the CPU and uploaded as
-static textures, because porting a 32-bit integer hash to GLSL would break exact
-cross-GPU determinism where it is load-bearing and gain nothing.
+layout or the bird layer's layout, because porting a 32-bit integer hash to GLSL
+would break exact cross-GPU determinism where it is load-bearing and gain
+nothing. The CPU bakes the field, the evolution field and the star layout once
+into static textures; the bird layer's layout stays on the CPU and sends
+per-frame bird state through uniforms (`uBirdCount`, `uBirdA`, `uBirdB`).
 
 The contract between the two is visual equivalence, not bit-match: the same
 ramps, the same thresholds, the same phases and the same ordered dither, so

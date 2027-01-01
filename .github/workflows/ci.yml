@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -21,16 +25,16 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmark-gfm shellcheck
+
       - name: Check formatting
         run: npm run format:check
 
       - name: Lint
         run: npm run lint
-
-      - name: Install the markdown parser
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmark-gfm
 
       - name: Build
         run: npm run build
