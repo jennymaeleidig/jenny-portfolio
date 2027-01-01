@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildFixture, writeProject } from "./support/site.mjs";
+import { build, buildFixture, writeProject } from "./support/site.mjs";
 
 test("the build refuses the old links mapping and points at the new form", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-old-links-"));
@@ -94,7 +94,7 @@ links:
     url: "https://example.com/final"`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "double-links", "index.html"),
@@ -115,7 +115,7 @@ status: wip
 category: games`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "half-built", "index.html"),
@@ -137,7 +137,7 @@ category: software
 tags: [agents, terminal]`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const page = readFileSync(
     join(dist, "projects", "tagged", "index.html"),
@@ -168,7 +168,7 @@ status: shipped
 category: software`,
   );
 
-  buildFixture(content, dist);
+  build(dist, { CONTENT_DIR: content });
 
   const covered = readFileSync(
     join(dist, "projects", "covered", "index.html"),

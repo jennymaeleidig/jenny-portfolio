@@ -58,6 +58,10 @@ export function build(dist, env = {}) {
   });
 }
 
+// Only negative tests that inspect exit codes and stderr should call
+// buildFixture: it runs spawnSync and returns the raw result without throwing.
+// Positive fixture tests should call build(dist, { CONTENT_DIR: content }) so
+// non-zero exits fail immediately with status and stderr.
 export function buildFixture(content, dist) {
   return spawnSync(buildScript, [dist], {
     cwd: root,
