@@ -50,6 +50,44 @@ https://example.com
   assert.match(page, /href="https:\/\/example\.com"/);
 });
 
+function extractScripts(html) {
+  const lower = html.toLowerCase();
+  const scripts = [];
+  let cursor = 0;
+
+  while (cursor < html.length) {
+    const start = lower.indexOf("<script", cursor);
+    if (start === -1) break;
+    const afterName = lower[start + 7];
+    if (afterName && !/[\s/>]/.test(afterName)) {
+      cursor = start + 7;
+      continue;
+    }
+    const openEnd = html.indexOf(">", start + 7);
+    if (openEnd === -1) break;
+
+    let closeStart = lower.indexOf("</script", openEnd + 1);
+    while (closeStart !== -1) {
+      const afterClose = lower[closeStart + 8];
+      if (!afterClose || /[\s/>]/.test(afterClose)) break;
+      closeStart = lower.indexOf("</script", closeStart + 8);
+    }
+    if (closeStart === -1) break;
+
+    const closeEnd = html.indexOf(">", closeStart + 8);
+    if (closeEnd === -1) break;
+
+    scripts.push([
+      html.slice(start, closeEnd + 1),
+      html.slice(start + 7, openEnd),
+      html.slice(openEnd + 1, closeStart),
+    ]);
+    cursor = closeEnd + 1;
+  }
+
+  return scripts;
+}
+
 describe("built site", () => {
   let output;
   let htmlFiles;
@@ -68,9 +106,7 @@ describe("built site", () => {
         `${relative(root, file)} must carry its content in markup`,
       );
 
-      const scripts = [
-        ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi),
-      ];
+      const scripts = extractScripts(html);
       const inline = scripts.filter(
         ([, attributes]) => !/\bsrc=/.test(attributes),
       );
