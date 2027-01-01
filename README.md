@@ -32,7 +32,7 @@ make test    # builds into a temporary directory and checks the emitted files
 make clean
 ```
 
-Node.js 20.17 or newer is required for the tests and the tooling.
+Node.js 22.22.2 or newer is required for the tests and the tooling.
 
 ### Formatting
 

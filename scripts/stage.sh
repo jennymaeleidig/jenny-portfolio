@@ -31,6 +31,7 @@ for file in "$content_dir"/*.md; do
 
   first_line=
   IFS= read -r first_line < "$file" || true
+  first_line=${first_line%$'\r'}
   if [[ $first_line != "---" ]]; then
     fail "$name" "missing frontmatter"
   fi
