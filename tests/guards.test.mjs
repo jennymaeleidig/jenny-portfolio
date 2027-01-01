@@ -930,6 +930,190 @@ test("the build succeeds when DIST is accessed through a symlink", () => {
   );
 });
 
+test("stage.sh rejects unknown fields, unexpected lists or mappings, invalid year, and missing H1 title", () => {
+  const stageScript = join(root, "scripts", "stage.sh");
+  /** @type {Array<[string, string, string | undefined, RegExp]>} */
+  const cases = [
+    [
+      "unknown-field",
+      `year: 2026
+status: shipped
+category: software
+colour: blue`,
+      undefined,
+      /unknown frontmatter field 'colour'/,
+    ],
+    [
+      "unexpected-list",
+      `year: 2026
+status: shipped
+category: software
+notes:
+  - one`,
+      undefined,
+      /unexpected list under 'notes'/,
+    ],
+    [
+      "unexpected-mapping",
+      `year: 2026
+status: shipped
+category: software
+meta:
+  author: jenny`,
+      undefined,
+      /unexpected mapping under 'meta'/,
+    ],
+    [
+      "invalid-year",
+      `year: 26
+status: shipped
+category: software`,
+      undefined,
+      /missing or invalid 'year'/,
+    ],
+    [
+      "missing-title",
+      `year: 2026
+status: shipped
+category: software`,
+      "Just prose with no heading.\n",
+      /missing '# Title' line/,
+    ],
+  ];
+
+  for (const [slug, frontmatter, body, expected] of cases) {
+    const content = mkdtempSync(join(tmpdir(), `portfolio-stage-${slug}-`));
+    const staging = mkdtempSync(join(tmpdir(), `portfolio-stage-${slug}-out-`));
+    const meta = mkdtempSync(join(tmpdir(), `portfolio-stage-${slug}-meta-`));
+    writeProject(content, slug, frontmatter, body);
+
+    const result = spawnSync(stageScript, [content, staging, meta, root], {
+      cwd: root,
+      encoding: "utf8",
+    });
+
+    assert.notEqual(result.status, 0, `${slug} must fail staging`);
+    assert.match(result.stderr, new RegExp(`${slug}\\.md`));
+    assert.match(result.stderr, expected);
+  }
+});
+
+test("stage.sh fails when the content directory has no markdown projects", () => {
+  const emptyContent = mkdtempSync(join(tmpdir(), "portfolio-empty-content-"));
+  const staging = mkdtempSync(join(tmpdir(), "portfolio-empty-staging-"));
+  const meta = mkdtempSync(join(tmpdir(), "portfolio-empty-meta-"));
+
+  const result = spawnSync(
+    join(root, "scripts", "stage.sh"),
+    [emptyContent, staging, meta, root],
+    { cwd: root, encoding: "utf8" },
+  );
+
+  assert.notEqual(
+    result.status,
+    0,
+    "stage.sh must fail on an empty content directory",
+  );
+  assert.match(result.stderr, /no projects found/);
+});
+
+test("build.sh refuses to clean '/' or its own repository root before touching disk", () => {
+  const isolatedRoot = mkdtempSync(join(tmpdir(), "portfolio-dist-guard-"));
+  cpSync(join(root, "scripts"), join(isolatedRoot, "scripts"), {
+    recursive: true,
+  });
+  const sentinel = join(isolatedRoot, "sentinel.txt");
+  writeFileSync(sentinel, "untouched\n");
+  const isolatedBuild = join(isolatedRoot, "scripts", "build.sh");
+
+  for (const unsafeDist of ["/", isolatedRoot]) {
+    const result = spawnSync(isolatedBuild, [unsafeDist], {
+      cwd: isolatedRoot,
+      env: { ...process.env, ...FIXTURE_ENV },
+      encoding: "utf8",
+    });
+
+    assert.notEqual(
+      result.status,
+      0,
+      `build.sh must refuse unsafe dist ${unsafeDist}`,
+    );
+    assert.match(result.stderr, /refusing to clean/);
+  }
+
+  assert.equal(
+    existsSync(sentinel),
+    true,
+    "isolated repository root must remain untouched",
+  );
+});
+
+test("sitemap.sh fails when SITE_HOST and BLOG_HOST are missing or no indexable routes exist", () => {
+  const sitemapScript = join(root, "scripts", "sitemap.sh");
+
+  // 1. Missing SITE_HOST and BLOG_HOST.
+  const noHostDist = mkdtempSync(join(tmpdir(), "portfolio-sitemap-nohost-"));
+  const noHostMeta = mkdtempSync(join(tmpdir(), "portfolio-sitemap-meta-"));
+  const baseEnv = { ...process.env };
+  delete baseEnv.SITE_HOST;
+  delete baseEnv.BLOG_HOST;
+
+  const noHostResult = spawnSync(sitemapScript, [], {
+    cwd: root,
+    env: {
+      ...baseEnv,
+      DIST: noHostDist,
+      META_DIR: noHostMeta,
+      SITE_ROOT: root,
+    },
+    encoding: "utf8",
+  });
+  assert.notEqual(
+    noHostResult.status,
+    0,
+    "sitemap.sh must fail when both SITE_HOST and BLOG_HOST are unset",
+  );
+  assert.match(noHostResult.stderr, /SITE_HOST or BLOG_HOST is required/);
+  assert.equal(existsSync(join(noHostDist, "sitemap.xml")), false);
+  assert.equal(existsSync(join(noHostDist, "robots.txt")), false);
+
+  // 2. Empty indexable route list (stubbed routes.sh emitting only non-indexable routes).
+  const emptyRoutesRoot = mkdtempSync(
+    join(tmpdir(), "portfolio-sitemap-empty-root-"),
+  );
+  mkdirSync(join(emptyRoutesRoot, "scripts"), { recursive: true });
+  writeFileSync(
+    join(emptyRoutesRoot, "scripts", "routes.sh"),
+    `#!/usr/bin/env bash
+route_records() {
+  printf '/404/\\037false\\n'
+}
+`,
+  );
+  const emptyRoutesDist = mkdtempSync(
+    join(tmpdir(), "portfolio-sitemap-empty-dist-"),
+  );
+  const emptyRoutesResult = spawnSync(sitemapScript, [], {
+    cwd: root,
+    env: {
+      ...baseEnv,
+      DIST: emptyRoutesDist,
+      META_DIR: noHostMeta,
+      SITE_ROOT: emptyRoutesRoot,
+      SITE_HOST: "https://example.com",
+    },
+    encoding: "utf8",
+  });
+  assert.notEqual(
+    emptyRoutesResult.status,
+    0,
+    "sitemap.sh must fail when no indexable routes are emitted",
+  );
+  assert.match(emptyRoutesResult.stderr, /no routes were emitted/);
+  assert.equal(existsSync(join(emptyRoutesDist, "sitemap.xml")), false);
+  assert.equal(existsSync(join(emptyRoutesDist, "robots.txt")), false);
+});
+
 test("parallel layout rendering emits byte-identical HTML to POST_BUILD_JOBS=1", () => {
   const serialDist = mkdtempSync(join(tmpdir(), "portfolio-serial-dist-"));
   const parallelDist = mkdtempSync(join(tmpdir(), "portfolio-parallel-dist-"));
