@@ -12,9 +12,15 @@ import {
   ROTATE_MS,
   SETTLE_MS,
   TURN_MS,
+  clamp01,
   frameAt,
   planTurn,
+  smoothstep,
 } from "../assets/wheel-core.mjs";
+import {
+  clamp01 as skyClamp01,
+  smoothstep as skySmoothstep,
+} from "../assets/sky-tone.mjs";
 
 const close = (actual, expected, message) =>
   assert.ok(
@@ -149,4 +155,24 @@ test("the turn lands flat on the incoming row", () => {
 
   assert.deepEqual(frameAt(TURN_MS), flat);
   assert.deepEqual(frameAt(TURN_MS + 1000), flat, "the clock can overshoot");
+});
+
+test("clamp01 and smoothstep clamp edges, preserve NaN, and match sky-tone", () => {
+  assert.equal(clamp01(-1), 0);
+  assert.equal(clamp01(0), 0);
+  assert.equal(clamp01(0.4), 0.4);
+  assert.equal(clamp01(1), 1);
+  assert.equal(clamp01(2), 1);
+  assert.ok(Number.isNaN(clamp01(Number.NaN)));
+
+  assert.equal(smoothstep(-1), 0);
+  assert.equal(smoothstep(0), 0);
+  assert.equal(smoothstep(0.25), 0.15625);
+  assert.equal(smoothstep(0.5), 0.5);
+  assert.equal(smoothstep(1), 1);
+  assert.equal(smoothstep(2), 1);
+  assert.ok(Number.isNaN(smoothstep(Number.NaN)));
+
+  assert.equal(clamp01, skyClamp01);
+  assert.equal(smoothstep, skySmoothstep);
 });
