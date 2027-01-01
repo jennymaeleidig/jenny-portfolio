@@ -1,8 +1,7 @@
 // The catalogue: order, filters and the tab bar
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
   CAREER_SECTIONS,
@@ -19,14 +18,15 @@ import {
   root,
   sharedSite,
   tabBar,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
 const { output, siteCss } = await sharedSite();
 
-test("/work/projects lists every project, newest first, with order pinning above newer work", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-catalogue-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-catalogue-dist-"));
+test("/work/projects lists every project, newest first, with order pinning above newer work", (t) => {
+  const content = withTempDir(t, "portfolio-catalogue-");
+  const dist = withTempDir(t, "portfolio-catalogue-dist-");
   writeProject(
     content,
     "alpha",
@@ -60,9 +60,9 @@ order: 1`,
   ]);
 });
 
-test("each category filter lists exactly its own projects", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-categories-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-categories-dist-"));
+test("each category filter lists exactly its own projects", (t) => {
+  const content = withTempDir(t, "portfolio-categories-");
+  const dist = withTempDir(t, "portfolio-categories-dist-");
   writeProject(
     content,
     "game-one",
@@ -133,9 +133,9 @@ publication: https://example.com/article-one`,
   }
 });
 
-test("a catalogue href is an emitted route, or an article's publication", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-catalogue-links-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-catalogue-links-dist-"));
+test("a catalogue href is an emitted route, or an article's publication", (t) => {
+  const content = withTempDir(t, "portfolio-catalogue-links-");
+  const dist = withTempDir(t, "portfolio-catalogue-links-dist-");
   writeProject(
     content,
     "a-page",

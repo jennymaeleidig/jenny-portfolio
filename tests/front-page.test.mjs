@@ -1,7 +1,13 @@
 // The front page, About and Now: what a visitor meets
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -9,14 +15,15 @@ import {
   escapeRegExp,
   root,
   sharedSite,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
 const { output, htmlFiles } = await sharedSite();
 
-test("the front page lists the featured projects and leaves the others off", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-featured-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-featured-dist-"));
+test("the front page lists the featured projects and leaves the others off", (t) => {
+  const content = withTempDir(t, "portfolio-featured-");
+  const dist = withTempDir(t, "portfolio-featured-dist-");
   writeFileSync(
     join(content, "featured-project.md"),
     `---
@@ -55,9 +62,9 @@ Not on the front page.
   );
 });
 
-test("the front page shows exactly the featured projects as cards with category and year", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-front-page-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-front-page-dist-"));
+test("the front page shows exactly the featured projects as cards with category and year", (t) => {
+  const content = withTempDir(t, "portfolio-front-page-");
+  const dist = withTempDir(t, "portfolio-front-page-dist-");
   writeProject(
     content,
     "featured-game",
@@ -109,9 +116,16 @@ category: software`,
 // own files rather than asserting on the fixture site's copy. One build serves
 // both pages.
 let editorial;
+const editorialDirs = [];
+after(() => {
+  for (const dir of editorialDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 function editorialSite() {
   if (editorial) return editorial;
   const dir = mkdtempSync(join(tmpdir(), "portfolio-editorial-"));
+  editorialDirs.push(dir);
   const aboutFile = join(dir, "about.md");
   const nowFile = join(dir, "now.md");
   writeFileSync(
@@ -143,6 +157,7 @@ Nothing at all.
 `,
   );
   const dist = mkdtempSync(join(tmpdir(), "portfolio-editorial-dist-"));
+  editorialDirs.push(dist);
   build(dist, { ABOUT_FILE: aboutFile, NOW_FILE: nowFile });
   editorial = dist;
   return dist;

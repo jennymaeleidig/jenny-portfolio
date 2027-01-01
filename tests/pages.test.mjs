@@ -1,8 +1,7 @@
 // Project pages: one markdown file becomes one page
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
   build,
@@ -13,14 +12,15 @@ import {
   sitemapLocs,
   SITE_HOST,
   SITE_NAME,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
 const { output, htmlFiles } = await sharedSite();
 
-test("the build emits a project page at its route", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-routed-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-routed-dist-"));
+test("the build emits a project page at its route", (t) => {
+  const content = withTempDir(t, "portfolio-routed-");
+  const dist = withTempDir(t, "portfolio-routed-dist-");
   writeProject(
     content,
     "routed-project",
@@ -42,9 +42,9 @@ featured: true`,
   assert.match(readFileSync(project, "utf8"), /<h1>routed-project<\/h1>/);
 });
 
-test("markdown is rendered without its frontmatter", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-body-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-body-dist-"));
+test("markdown is rendered without its frontmatter", (t) => {
+  const content = withTempDir(t, "portfolio-body-");
+  const dist = withTempDir(t, "portfolio-body-dist-");
   writeProject(
     content,
     "with-frontmatter",
@@ -66,9 +66,9 @@ category: software`,
   assert.doesNotMatch(page, /^category:/m);
 });
 
-test("a project page renders its title, year, status, links and prose from one file", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-fields-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-fields-dist-"));
+test("a project page renders its title, year, status, links and prose from one file", (t) => {
+  const content = withTempDir(t, "portfolio-fields-");
+  const dist = withTempDir(t, "portfolio-fields-dist-");
   writeProject(
     content,
     "all-fields",
@@ -100,9 +100,9 @@ links:
   assert.match(page, /Prose from the same file\./);
 });
 
-test("a link prints its title verbatim, so a project can title any link", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-link-titles-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-link-titles-dist-"));
+test("a link prints its title verbatim, so a project can title any link", (t) => {
+  const content = withTempDir(t, "portfolio-link-titles-");
+  const dist = withTempDir(t, "portfolio-link-titles-dist-");
   writeProject(
     content,
     "titled-links",
@@ -147,9 +147,9 @@ links:
   );
 });
 
-test("a project with no links leaves the link list out", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-no-links-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-no-links-dist-"));
+test("a project with no links leaves the link list out", (t) => {
+  const content = withTempDir(t, "portfolio-no-links-");
+  const dist = withTempDir(t, "portfolio-no-links-dist-");
   writeProject(
     content,
     "no-links",
@@ -292,9 +292,9 @@ test("the 404 asks not to be indexed and claims no address", () => {
   }
 });
 
-test("a project's share description is its blurb, escaped exactly once", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-share-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-share-dist-"));
+test("a project's share description is its blurb, escaped exactly once", (t) => {
+  const content = withTempDir(t, "portfolio-share-");
+  const dist = withTempDir(t, "portfolio-share-dist-");
   writeProject(
     content,
     "ampersands",

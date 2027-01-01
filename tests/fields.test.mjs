@@ -1,14 +1,13 @@
 // Project fields: links, tags, covers and status
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixture, writeProject } from "./support/site.mjs";
+import { buildFixture, withTempDir, writeProject } from "./support/site.mjs";
 
-test("the build refuses the old links mapping and points at the new form", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-old-links-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-old-links-dist-"));
+test("the build refuses the old links mapping and points at the new form", (t) => {
+  const content = withTempDir(t, "portfolio-old-links-");
+  const dist = withTempDir(t, "portfolio-old-links-dist-");
   writeProject(
     content,
     "old-links",
@@ -27,7 +26,7 @@ links:
   assert.match(result.stderr, /docs\/project\.md/);
 });
 
-test("the build refuses a link without a valid title or http url", () => {
+test("the build refuses a link without a valid title or http url", (t) => {
   /** @type {Array<[string, string, RegExp]>} */
   const cases = [
     ["no-url", "  - title: 'Repo'", /cannot parse frontmatter line/],
@@ -54,8 +53,8 @@ test("the build refuses a link without a valid title or http url", () => {
   ];
 
   for (const [slug, links, expected] of cases) {
-    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
-    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    const content = withTempDir(t, `portfolio-${slug}-`);
+    const dist = withTempDir(t, `portfolio-${slug}-dist-`);
     writeProject(
       content,
       slug,
@@ -78,9 +77,9 @@ ${links}`,
   }
 });
 
-test("the build accepts a formatter's double-quoted links", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-double-links-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-double-links-dist-"));
+test("the build accepts a formatter's double-quoted links", (t) => {
+  const content = withTempDir(t, "portfolio-double-links-");
+  const dist = withTempDir(t, "portfolio-double-links-dist-");
   writeProject(
     content,
     "double-links",
@@ -104,9 +103,9 @@ links:
   assert.match(page, /Jenny's &quot;Final&quot; Cut/);
 });
 
-test("a project marked wip says so on its page", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-wip-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-wip-dist-"));
+test("a project marked wip says so on its page", (t) => {
+  const content = withTempDir(t, "portfolio-wip-");
+  const dist = withTempDir(t, "portfolio-wip-dist-");
   writeProject(
     content,
     "half-built",
@@ -125,9 +124,9 @@ category: games`,
   assert.doesNotMatch(page, />wip</i);
 });
 
-test("tags render on the project page", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-tags-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-tags-dist-"));
+test("tags render on the project page", (t) => {
+  const content = withTempDir(t, "portfolio-tags-");
+  const dist = withTempDir(t, "portfolio-tags-dist-");
   writeProject(
     content,
     "tagged",
@@ -149,9 +148,9 @@ tags: [agents, terminal]`,
   assert.match(tags[1], /<li>terminal<\/li>/);
 });
 
-test("a cover renders when declared, and absent covers leave no image", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-cover-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-cover-dist-"));
+test("a cover renders when declared, and absent covers leave no image", (t) => {
+  const content = withTempDir(t, "portfolio-cover-");
+  const dist = withTempDir(t, "portfolio-cover-dist-");
   writeProject(
     content,
     "covered",
@@ -185,9 +184,9 @@ category: software`,
   assert.doesNotMatch(article(uncovered), /<img\b/);
 });
 
-test("the build fails, naming the file, when a declared cover is missing", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-cover-missing-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-cover-missing-dist-"));
+test("the build fails, naming the file, when a declared cover is missing", (t) => {
+  const content = withTempDir(t, "portfolio-cover-missing-");
+  const dist = withTempDir(t, "portfolio-cover-missing-dist-");
   writeProject(
     content,
     "broken-cover",

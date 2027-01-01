@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -6,12 +6,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withTempDir } from "./support/site.mjs";
 
 // The shell modules are tested through the same interface a layout crosses:
 // source the module, call the accessor, read the output.
@@ -54,6 +56,7 @@ function shellStrict(module, script, env = {}) {
 }
 
 const vocabularyDir = mkdtempSync(join(tmpdir(), "vocabulary-fixture-"));
+after(() => rmSync(vocabularyDir, { recursive: true, force: true }));
 writeFileSync(
   join(vocabularyDir, "statuses"),
   "# The statuses the fixture accepts\nactive=active\nwip=work in progress\n",
@@ -160,7 +163,7 @@ test("only http and https are links", () => {
   );
 });
 
-test("a label may differ from its word, and a comment or blank line is not an entry", () => {
+test("a label may differ from its word, and a comment or blank line is not an entry", (t) => {
   assert.equal(
     shell("vocabulary_label statuses wip", {
       VOCABULARY_DIR: vocabularyDir,
@@ -180,7 +183,7 @@ test("a label may differ from its word, and a comment or blank line is not an en
     "Skills\n",
   );
 
-  const dir = mkdtempSync(join(tmpdir(), "vocabulary-"));
+  const dir = withTempDir(t, "vocabulary-");
   writeFileSync(join(dir, "toys"), "# a comment\n\nblocks=Blocks # trailing\n");
 
   assert.equal(
@@ -193,8 +196,8 @@ test("a label may differ from its word, and a comment or blank line is not an en
   );
 });
 
-test("vocabulary rejects words that are not lowercase slugs, while preserving punctuation in labels", () => {
-  const validDir = mkdtempSync(join(tmpdir(), "vocabulary-valid-"));
+test("vocabulary rejects words that are not lowercase slugs, while preserving punctuation in labels", (t) => {
+  const validDir = withTempDir(t, "vocabulary-valid-");
   writeFileSync(
     join(validDir, "categories"),
     'games=Games & <span data-canary="1">Fun</span>\n',
@@ -217,7 +220,7 @@ test("vocabulary rejects words that are not lowercase slugs, while preserving pu
   ];
 
   for (const [line, expectedWord] of invalidCases) {
-    const dir = mkdtempSync(join(tmpdir(), "vocabulary-invalid-"));
+    const dir = withTempDir(t, "vocabulary-invalid-");
     writeFileSync(join(dir, "categories"), `games=Games\n${line}`);
 
     for (const cmd of [
@@ -251,15 +254,15 @@ test("vocabulary rejects words that are not lowercase slugs, while preserving pu
 });
 
 // A page on disk, so the frontmatter module is read the way a layout reads it.
-function page(text) {
-  const dir = mkdtempSync(join(tmpdir(), "frontmatter-"));
+function page(t, text) {
+  const dir = withTempDir(t, "frontmatter-");
   const file = join(dir, "page.md");
   writeFileSync(file, text);
   return file;
 }
 
-test("the body is the page without its frontmatter", () => {
-  const file = page("---\ntitle: A page\n---\n# A page\n\nProse.\n");
+test("the body is the page without its frontmatter", (t) => {
+  const file = page(t, "---\ntitle: A page\n---\n# A page\n\nProse.\n");
   assert.equal(shell(`frontmatter_body "${file}"`), "# A page\n\nProse.\n");
 });
 
@@ -276,13 +279,14 @@ test("the opening paragraph is the text after an optional H1", () => {
   );
 });
 
-test("a file's opening paragraph drops its frontmatter", () => {
-  const file = page("---\nphoto: /x\n---\n\nAbout paragraph.\n\nMore.\n");
+test("a file's opening paragraph drops its frontmatter", (t) => {
+  const file = page(t, "---\nphoto: /x\n---\n\nAbout paragraph.\n\nMore.\n");
   assert.equal(shell(`lead_paragraph "${file}"`), "About paragraph.\n");
 });
 
-test("scalars unquote their values and skip lists and mappings", () => {
+test("scalars unquote their values and skip lists and mappings", (t) => {
   const file = page(
+    t,
     [
       "---",
       'title: "A: title"',
@@ -300,18 +304,18 @@ test("scalars unquote their values and skip lists and mappings", () => {
   );
 });
 
-test("one scalar is read by name, and a missing key is empty", () => {
-  const file = page("---\ntitle: A page\nstart: 2020-01\n---\n");
+test("one scalar is read by name, and a missing key is empty", (t) => {
+  const file = page(t, "---\ntitle: A page\nstart: 2020-01\n---\n");
   assert.equal(shell(`frontmatter_value "${file}" start`), "2020-01\n");
   assert.equal(shell(`frontmatter_value "${file}" end`), "");
 });
 
-test("a trailing carriage return never reaches a value", () => {
-  const file = page("---\nkey: value\r\n---\n");
+test("a trailing carriage return never reaches a value", (t) => {
+  const file = page(t, "---\nkey: value\r\n---\n");
   assert.equal(shell(`frontmatter_value "${file}" key`), "value\n");
 });
 
-test("frontmatter records reject ASCII control characters in scalars, items and pairs", () => {
+test("frontmatter records reject ASCII control characters in scalars, items and pairs", (t) => {
   /** @type {Array<[string, string[], string]>} */
   const cases = [
     [
@@ -356,13 +360,13 @@ test("frontmatter records reject ASCII control characters in scalars, items and 
     ],
   ];
   for (const [name, lines, expected] of cases) {
-    const file = page(["---", ...lines, "---"].join("\n"));
+    const file = page(t, ["---", ...lines, "---"].join("\n"));
     assert.equal(shell(`frontmatter_records "${file}"`), expected, name);
   }
 });
 
-test("frontmatter_scalars fails, naming the file, when a line is invalid", () => {
-  const file = page("---\nnote: Honors\x1f/tmp/outside\n---\n");
+test("frontmatter_scalars fails, naming the file, when a line is invalid", (t) => {
+  const file = page(t, "---\nnote: Honors\x1f/tmp/outside\n---\n");
   assert.throws(
     () => shell(`frontmatter_scalars "${file}"`),
     (error) => {
@@ -374,8 +378,9 @@ test("frontmatter_scalars fails, naming the file, when a line is invalid", () =>
   );
 });
 
-test("a links list yields a title and url record per link", () => {
+test("a links list yields a title and url record per link", (t) => {
   const file = page(
+    t,
     [
       "---",
       "links:",
@@ -393,8 +398,9 @@ test("a links list yields a title and url record per link", () => {
   );
 });
 
-test("a link title may carry any single-line text, and a quote is doubled", () => {
+test("a link title may carry any single-line text, and a quote is doubled", (t) => {
   const file = page(
+    t,
     [
       "---",
       "links:",
@@ -409,8 +415,9 @@ test("a link title may carry any single-line text, and a quote is doubled", () =
   );
 });
 
-test("a link may be double-quoted, as a formatter writes it", () => {
+test("a link may be double-quoted, as a formatter writes it", (t) => {
   const file = page(
+    t,
     [
       "---",
       "links:",
@@ -431,7 +438,7 @@ test("a link may be double-quoted, as a formatter writes it", () => {
   );
 });
 
-test("links must be quoted, paired title and url records", () => {
+test("links must be quoted, paired title and url records", (t) => {
   /** @type {Array<[string, string[], string]>} */
   const cases = [
     [
@@ -509,13 +516,14 @@ test("links must be quoted, paired title and url records", () => {
     ],
   ];
   for (const [name, lines, expected] of cases) {
-    const file = page(["---", ...lines, "---"].join("\n"));
+    const file = page(t, ["---", ...lines, "---"].join("\n"));
     assert.equal(shell(`frontmatter_records "${file}"`), expected, name);
   }
 });
 
-test("a title missing its url blames the title line, not the next link", () => {
+test("a title missing its url blames the title line, not the next link", (t) => {
   const file = page(
+    t,
     [
       "---",
       "links:",
@@ -569,8 +577,9 @@ test(
   },
 );
 
-test("lists, mappings and unparseable lines keep their record shapes", () => {
+test("lists, mappings and unparseable lines keep their record shapes", (t) => {
   const file = page(
+    t,
     [
       "---",
       "tags: [one]",
@@ -588,8 +597,8 @@ test("lists, mappings and unparseable lines keep their record shapes", () => {
 
 // A project sidecar is the module's storage, not its interface. These tests
 // write one so the module can be read the way a layout reads it.
-function projectDir() {
-  return mkdtempSync(join(tmpdir(), "projects-"));
+function projectDir(t) {
+  return withTempDir(t, "projects-");
 }
 
 function projectSidecar(dir, slug, overrides = {}) {
@@ -617,8 +626,8 @@ function projectSidecar(dir, slug, overrides = {}) {
   );
 }
 
-test("identity facts are read through one interface", () => {
-  const dir = mkdtempSync(join(tmpdir(), "identity-"));
+test("identity facts are read through one interface", (t) => {
+  const dir = withTempDir(t, "identity-");
   const file = join(dir, "identity.sh");
   writeFileSync(
     file,
@@ -645,8 +654,8 @@ PRIMARY_LINKS=("Email"$'\\t'"mailto:hello@example.com" "GitHub"$'\\t'"https://ex
   );
 });
 
-test("identity refuses a missing required fact, naming the file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "identity-missing-"));
+test("identity refuses a missing required fact, naming the file", (t) => {
+  const dir = withTempDir(t, "identity-missing-");
   const file = join(dir, "identity.sh");
   writeFileSync(
     file,
@@ -674,8 +683,8 @@ PRIMARY_LINKS=("Email"$'\\t'"mailto:hello@example.com")
   );
 });
 
-test("project records come in catalogue order and answer the fields a caller names", () => {
-  const dir = projectDir();
+test("project records come in catalogue order and answer the fields a caller names", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha", { META_YEAR: "2024" });
   projectSidecar(dir, "beta", { META_YEAR: "2026" });
   projectSidecar(dir, "pinned", { META_YEAR: "2020", META_ORDER: "1" });
@@ -686,8 +695,8 @@ test("project records come in catalogue order and answer the fields a caller nam
   );
 });
 
-test("one project's facts are read by name, never by sidecar variable", () => {
-  const dir = projectDir();
+test("one project's facts are read by name, never by sidecar variable", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha", { META_FEATURED: "true", META_STATUS: "wip" });
 
   assert.equal(
@@ -698,8 +707,8 @@ test("one project's facts are read by name, never by sidecar variable", () => {
   );
 });
 
-test("publishability follows the article rule", () => {
-  const dir = projectDir();
+test("publishability follows the article rule", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "article", {
     META_CATEGORY: "articles",
     META_PUBLICATION: "'https://example.com/article'",
@@ -718,14 +727,14 @@ test("publishability follows the article rule", () => {
   );
 });
 
-test("a project row resolves a page to its route and an article to its publication", () => {
-  const dir = projectDir();
+test("a project row resolves a page to its route and an article to its publication", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "article", {
     META_CATEGORY: "articles",
     META_PUBLICATION: "'https://example.com/article'",
   });
   projectSidecar(dir, "page", { META_CATEGORY: "software" });
-  const dist = mkdtempSync(join(tmpdir(), "routes-rows-"));
+  const dist = withTempDir(t, "routes-rows-");
 
   assert.equal(
     shellIn(routes, "project_row_records href slug", {
@@ -736,8 +745,8 @@ test("a project row resolves a page to its route and an article to its publicati
   );
 });
 
-test("a project's blurb is available as rendered markup and as plain text", () => {
-  const dir = projectDir();
+test("a project's blurb is available as rendered markup and as plain text", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha", {
     META_BLURB: "'<p>Guns &amp; roses.</p>'",
     META_BLURB_TEXT: "'Guns & roses.'",
@@ -749,8 +758,8 @@ test("a project's blurb is available as rendered markup and as plain text", () =
   );
 });
 
-test("links and tags are ordered record streams, not fields on a row", () => {
-  const dir = projectDir();
+test("links and tags are ordered record streams, not fields on a row", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha", {
     META_LINKS:
       "('First\thttps://example.com/one' 'Second\thttps://example.com/two')",
@@ -767,8 +776,8 @@ test("links and tags are ordered record streams, not fields on a row", () => {
   );
 });
 
-test("an unknown project field is an error, not an empty column", () => {
-  const dir = projectDir();
+test("an unknown project field is an error, not an empty column", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha");
 
   assert.throws(() =>
@@ -790,8 +799,8 @@ function careerEntry(dir, section, name, frontmatter, body = "") {
   );
 }
 
-test("roles group by employer identity and carry only disclosure facts", () => {
-  const dir = mkdtempSync(join(tmpdir(), "career-roles-"));
+test("roles group by employer identity and carry only disclosure facts", (t) => {
+  const dir = withTempDir(t, "career-roles-");
   careerEntry(
     dir,
     "experience",
@@ -827,8 +836,8 @@ test("roles group by employer identity and carry only disclosure facts", () => {
   );
 });
 
-test("education is disclosed from its own fields, newest first", () => {
-  const dir = mkdtempSync(join(tmpdir(), "career-education-"));
+test("education is disclosed from its own fields, newest first", (t) => {
+  const dir = withTempDir(t, "career-education-");
   careerEntry(
     dir,
     "education",
@@ -850,8 +859,8 @@ test("education is disclosed from its own fields, newest first", () => {
   );
 });
 
-test("skills are emitted as group and item records, keeping grouped skills whole", () => {
-  const dir = mkdtempSync(join(tmpdir(), "career-skills-"));
+test("skills are emitted as group and item records, keeping grouped skills whole", (t) => {
+  const dir = withTempDir(t, "career-skills-");
   writeFileSync(
     join(dir, "skills.md"),
     "- **Data and cloud:** AWS (S3, EMR, DynamoDB), SQL\n- **Languages:** C, Bash\n",
@@ -868,8 +877,8 @@ test("skills are emitted as group and item records, keeping grouped skills whole
   );
 });
 
-test("an unknown career field fails, naming the file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "career-typo-"));
+test("an unknown career field fails, naming the file", (t) => {
+  const dir = withTempDir(t, "career-typo-");
   careerEntry(
     dir,
     "experience",
@@ -898,8 +907,8 @@ test("career_check_field rejects unit separator and tab delimiters", () => {
   assert.equal(shellIn(career, `career_check_field test.md note 'Honors'`), "");
 });
 
-test("scripts/build.sh rejects an education file with a unit-separator-injected note without reading outside files", () => {
-  const work = mkdtempSync(join(tmpdir(), "career-canary-"));
+test("scripts/build.sh rejects an education file with a unit-separator-injected note without reading outside files", (t) => {
+  const work = withTempDir(t, "career-canary-");
   const canaryFile = join(work, "canary.txt");
   const canaryMarker = "CANARY_LOCAL_FILE_READ_9f8a7b6c";
   writeFileSync(canaryFile, `${canaryMarker}\n`);
@@ -953,8 +962,8 @@ test("scripts/build.sh rejects an education file with a unit-separator-injected 
   }
 });
 
-test("scripts/build.sh rejects a career body file that resolves outside CAREER_DIR", () => {
-  const work = mkdtempSync(join(tmpdir(), "career-symlink-"));
+test("scripts/build.sh rejects a career body file that resolves outside CAREER_DIR", (t) => {
+  const work = withTempDir(t, "career-symlink-");
   const outsideFile = join(work, "outside.md");
   const canaryMarker = "CANARY_SYMLINK_ESCAPE_9f8a7b6c";
   writeFileSync(
@@ -991,10 +1000,10 @@ test("scripts/build.sh rejects a career body file that resolves outside CAREER_D
   }
 });
 
-test("the route table names every page the build emits, in one order", () => {
-  const dir = projectDir();
+test("the route table names every page the build emits, in one order", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha", { META_YEAR: "2024" });
-  const dist = mkdtempSync(join(tmpdir(), "routes-dist-"));
+  const dist = withTempDir(t, "routes-dist-");
 
   assert.equal(
     shellIn(routes, "route_records address indexable", {
@@ -1023,15 +1032,15 @@ test("the route table names every page the build emits, in one order", () => {
   );
 });
 
-test("a route record carries what renders it, and an article has no page route", () => {
-  const dir = projectDir();
+test("a route record carries what renders it, and an article has no page route", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha", { META_YEAR: "2024" });
   projectSidecar(dir, "article", {
     META_YEAR: "2026",
     META_CATEGORY: "articles",
     META_PUBLICATION: "'https://example.com/article'",
   });
-  const dist = mkdtempSync(join(tmpdir(), "routes-render-"));
+  const dist = withTempDir(t, "routes-render-");
 
   assert.equal(
     shellIn(routes, "route_records kind layout argument source", {
@@ -1060,10 +1069,10 @@ test("a route record carries what renders it, and an article has no page route",
   );
 });
 
-test("a route's output is its address under the dist tree", () => {
-  const dir = projectDir();
+test("a route's output is its address under the dist tree", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha");
-  const dist = mkdtempSync(join(tmpdir(), "routes-output-"));
+  const dist = withTempDir(t, "routes-output-");
 
   assert.equal(
     shellIn(routes, "route_records address output", {
@@ -1092,8 +1101,8 @@ test("a route's output is its address under the dist tree", () => {
   );
 });
 
-test("a layout route's address comes from the route table", () => {
-  const dist = mkdtempSync(join(tmpdir(), "routes-address-"));
+test("a layout route's address comes from the route table", (t) => {
+  const dist = withTempDir(t, "routes-address-");
 
   assert.equal(
     shellIn(routes, "route_address work games", { DIST: dist }),
@@ -1108,10 +1117,10 @@ test("a layout route's address comes from the route table", () => {
   );
 });
 
-test("a project page asks the route table for its address and indexability", () => {
-  const dir = projectDir();
+test("a project page asks the route table for its address and indexability", (t) => {
+  const dir = projectDir(t);
   projectSidecar(dir, "alpha");
-  const dist = mkdtempSync(join(tmpdir(), "routes-project-"));
+  const dist = withTempDir(t, "routes-project-");
 
   assert.equal(
     shellIn(routes, "project_route alpha address indexable", {
@@ -1124,17 +1133,20 @@ test("a project page asks the route table for its address and indexability", () 
 
 // The page head takes raw text and owns composition and escaping, so these
 // tests cross page_open rather than reading seven layouts' conventions.
-function pageHead(script) {
+function pageHead(t, script) {
   return shellIn(shellModule, script, {
     SITE_ROOT: root,
     SITE_HOST: "https://example.com",
-    DIST: join(tmpdir(), "page-head-dist"),
+    DIST: withTempDir(t, "page-head-dist-"),
     IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
   });
 }
 
-test("a page head composes the site suffix, and a site-name title stands alone", () => {
-  const page = pageHead(`page_open "A & B" home "Guns & roses" /about/ true`);
+test("a page head composes the site suffix, and a site-name title stands alone", (t) => {
+  const page = pageHead(
+    t,
+    `page_open "A & B" home "Guns & roses" /about/ true`,
+  );
   assert.match(page, /<title>A &amp; B, Example Site<\/title>/);
   assert.match(page, /<meta property="og:title" content="A &amp; B">/);
   assert.match(page, /<meta name="description" content="Guns &amp; roses">/);
@@ -1143,13 +1155,17 @@ test("a page head composes the site suffix, and a site-name title stands alone",
     /<link rel="canonical" href="https:\/\/example\.com\/about\/">/,
   );
 
-  const home = pageHead(`page_open "Example Site" home "Test Tagline" / true`);
+  const home = pageHead(
+    t,
+    `page_open "Example Site" home "Test Tagline" / true`,
+  );
   assert.match(home, /<title>Example Site<\/title>/);
   assert.match(home, /<meta property="og:title" content="Example Site">/);
 });
 
-test("a non-indexable page claims no address and asks not to be indexed", () => {
+test("a non-indexable page claims no address and asks not to be indexed", (t) => {
   const page = pageHead(
+    t,
     `page_open "404, page not found" "" "That page does not exist." /404/ false`,
   );
   assert.doesNotMatch(page, /rel="canonical"/);
@@ -1157,8 +1173,9 @@ test("a non-indexable page claims no address and asks not to be indexed", () => 
   assert.match(page, /<meta name="robots" content="noindex">/);
 });
 
-test("a page head escapes HTML metacharacters in canonical and og:url addresses", () => {
+test("a page head escapes HTML metacharacters in canonical and og:url addresses", (t) => {
   const page = pageHead(
+    t,
     `page_open "Canary" work "Canary description" '/work/a" data-canary="1&<b>/' true`,
   );
   assert.match(
