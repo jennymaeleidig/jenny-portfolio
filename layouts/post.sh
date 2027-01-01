@@ -16,7 +16,7 @@ facts=$(project_show "$slug" title category status year cover blurb_text)
 IFS=$'\037' read -r raw_title raw_category raw_status raw_year cover blurb_text <<< "$facts"
 
 title=$(html_escape "$raw_title")
-category=$(html_escape "$raw_category")
+category=$(html_escape "$(vocabulary_label categories "$raw_category")")
 status=$(html_escape "$(vocabulary_label statuses "$raw_status")")
 year=$(html_escape "$raw_year")
 
