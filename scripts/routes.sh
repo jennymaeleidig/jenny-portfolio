@@ -14,9 +14,11 @@
 #
 #   address, output, indexable, kind, layout, argument, source
 #
-# `indexable=false` means the page claims no canonical URL and does not appear
-# in the sitemap (the 404). `kind` is `layout` for a page rendered through a
-# layout, or `project` for a page jenny rendered and the build relocates.
+# `indexable=false` excludes a route from the sitemap and means it claims no
+# canonical URL of its own: the 404 omits a canonical link, while a redirect
+# points its canonical link at the target address. `kind` is `layout` for a
+# page rendered through a layout, or `project` for a page jenny rendered and
+# the build relocates.
 
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/projects.sh"
@@ -56,15 +58,16 @@ route_row() {
   printf '\n'
 }
 
-# Where an address's page lands under DIST.
-route_output() {
+# Validate an address and compute its output path under DIST into _ROUTE_OUTPUT
+# without spawning a subshell.
+_resolve_route_output() {
   local address=$1
   if [[ -z $address || $address != /* || $address == *\\* || $address == *//* ]]; then
     echo "error: invalid route address '$address'" >&2
     return 1
   fi
   if [[ $address == / ]]; then
-    printf '%s/index.html' "${DIST%/}"
+    _ROUTE_OUTPUT="${DIST%/}/index.html"
     return 0
   fi
 
@@ -91,7 +94,20 @@ route_output() {
     [[ -n $rest ]] || break
   done
 
-  printf '%s%s/index.html' "${DIST%/}" "${address%/}"
+  _ROUTE_OUTPUT="${DIST%/}${address%/}/index.html"
+}
+
+# Where an address's page lands under DIST.
+route_output() {
+  local _ROUTE_OUTPUT=''
+  _resolve_route_output "$1" || return 1
+  printf '%s' "$_ROUTE_OUTPUT"
+}
+
+# The route address of a project page, owned here so project_route and
+# project_row_records share one spelling without spawning a subshell.
+_project_address_into() {
+  _PROJECT_ADDRESS="/projects/$1/"
 }
 
 # One project page's route. post.sh names its own address while jenny renders
@@ -100,13 +116,25 @@ project_route() {
   local slug=$1
   shift
   local -a fields=("$@")
-  local field address output source
+  local field address output='' source='' need_output=0 need_source=0
+  local _ROUTE_OUTPUT='' _PROJECT_ADDRESS=''
   for field in "${fields[@]}"; do
     route_known_field "$field" || return 1
+    if [[ $field == output ]]; then
+      need_output=1
+    elif [[ $field == source ]]; then
+      need_source=1
+    fi
   done
-  address="/projects/$slug/"
-  output=$(route_output "$address") || return 1
-  source="${DIST%/}/post/$slug.html"
+  _project_address_into "$slug"
+  address=$_PROJECT_ADDRESS
+  if ((need_output)); then
+    _resolve_route_output "$address" || return 1
+    output=$_ROUTE_OUTPUT
+  fi
+  if ((need_source)); then
+    source="${DIST%/}/post/$slug.html"
+  fi
   route_row "$address" "$output" true project "" "" "$source" "${fields[@]}"
 }
 
@@ -114,21 +142,34 @@ project_route() {
 # table a navigation link reads, and it needs no project records.
 layout_route_records() {
   local -a fields=("$@")
-  local field category section output categories sections
+  local field category section output='' categories sections need_output=0
+  local _ROUTE_OUTPUT=''
   for field in "${fields[@]}"; do
     route_known_field "$field" || return 1
+    if [[ $field == output ]]; then
+      need_output=1
+    fi
   done
 
-  output=$(route_output /) || return 1
+  if ((need_output)); then
+    _resolve_route_output / || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row / "$output" true layout home "" "" "${fields[@]}"
 
   # The catalogue sits at /work/projects/, the same shape as /work/career/, and
   # the bare /work/ address forwards to it. The redirect's target is spelled
   # here rather than asked of route_address, which would re-enter this table.
-  output=$(route_output /work/projects/) || return 1
+  if ((need_output)); then
+    _resolve_route_output /work/projects/ || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row /work/projects/ "$output" true \
     layout work "" "" "${fields[@]}"
-  output=$(route_output /work/) || return 1
+  if ((need_output)); then
+    _resolve_route_output /work/ || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row /work/ "$output" false \
     layout redirect /work/projects/ "" "${fields[@]}"
 
@@ -136,33 +177,51 @@ layout_route_records() {
   if [[ -n $categories ]]; then
     while IFS= read -r category; do
       [[ -n $category ]] || continue
-      output=$(route_output "/work/$category/") || return 1
+      if ((need_output)); then
+        _resolve_route_output "/work/$category/" || return 1
+        output=$_ROUTE_OUTPUT
+      fi
       route_row "/work/$category/" "$output" true \
         layout work "$category" "" "${fields[@]}"
     done <<< "$categories"
   fi
 
-  output=$(route_output /work/career/) || return 1
+  if ((need_output)); then
+    _resolve_route_output /work/career/ || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row /work/career/ "$output" true layout career "" "" "${fields[@]}"
 
   sections=$(vocabulary_words career-sections) || return 1
   if [[ -n $sections ]]; then
     while IFS= read -r section; do
       [[ -n $section ]] || continue
-      output=$(route_output "/work/career/$section/") || return 1
+      if ((need_output)); then
+        _resolve_route_output "/work/career/$section/" || return 1
+        output=$_ROUTE_OUTPUT
+      fi
       route_row "/work/career/$section/" "$output" true \
         layout career "$section" "" "${fields[@]}"
     done <<< "$sections"
   fi
 
-  output=$(route_output /about/) || return 1
+  if ((need_output)); then
+    _resolve_route_output /about/ || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row /about/ "$output" true layout about "" "" "${fields[@]}"
-  output=$(route_output /now/) || return 1
+  if ((need_output)); then
+    _resolve_route_output /now/ || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row /now/ "$output" true layout now "" "" "${fields[@]}"
 
   # The 404 is a page with no address to claim: it answers unknown paths and
   # asks not to be indexed.
-  output=$(route_output /404/) || return 1
+  if ((need_output)); then
+    _resolve_route_output /404/ || return 1
+    output=$_ROUTE_OUTPUT
+  fi
   route_row /404/ "$output" false layout 404 "" "" "${fields[@]}"
 }
 
@@ -208,17 +267,29 @@ route_address() {
 # A project as a row for a page that links to it: the catalogue and the
 # featured grid. The route table owns the address, so `href` is resolved here;
 # an article has no route, so its href is its publication. Callers name the
-# project fields they print, exactly as project_records.
+# project fields they print, exactly as project_records, and may pass a leading
+# `--category <name>` filter to skip non-matching rows before resolving href.
 project_row_records() {
+  local filter_category=''
+  if [[ ${1:-} == --category ]]; then
+    if (($# < 2)); then
+      echo "error: --category requires a value" >&2
+      return 1
+    fi
+    filter_category=$2
+    shift 2
+  fi
+
   local -a fields=("$@")
   local -a record_fields=()
   local -a record
-  local field href value first
+  local field href value line sep=$'\037' first
+  local _PROJECT_ADDRESS=''
   local i
 
   for field in "${fields[@]}"; do
     case $field in
-      href | publishable | publication) ;;
+      href | publishable | publication | category) ;;
       *)
         project_known_field "$field" || return 1
         record_fields+=("$field")
@@ -227,33 +298,40 @@ project_row_records() {
   done
 
   while IFS=$'\037' read -r -a record; do
-    local slug=${record[0]:-} publishable=${record[1]:-} publication=${record[2]:-}
+    local slug=${record[0]:-} publishable=${record[1]:-}
+    local publication=${record[2]:-} row_category=${record[3]:-}
+    if [[ -n $filter_category && $row_category != "$filter_category" ]]; then
+      continue
+    fi
     if [[ $publishable == true ]]; then
-      href=$(project_route "$slug" address) || return 1
+      _project_address_into "$slug"
+      href=$_PROJECT_ADDRESS
     else
       href=$publication
     fi
     first=1
+    line=''
     i=0
     for field in "${fields[@]}"; do
       case $field in
         href) value=$href ;;
         publishable) value=$publishable ;;
         publication) value=$publication ;;
+        category) value=$row_category ;;
         *)
           # read drops a trailing empty field, so a row's last column can be
           # absent under `set -u`.
-          value=${record[3 + i]:-}
+          value=${record[4 + i]:-}
           i=$((i + 1))
           ;;
       esac
       if ((first)); then
         first=0
+        line=$value
       else
-        printf '\037'
+        line+="${sep}${value}"
       fi
-      printf '%s' "$value"
     done
-    printf '\n'
-  done < <(project_records slug publishable publication "${record_fields[@]}")
+    printf '%s\n' "$line"
+  done < <(project_records slug publishable publication category ${record_fields[@]+"${record_fields[@]}"})
 }
