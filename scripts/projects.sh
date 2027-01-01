@@ -126,8 +126,6 @@ project_records() {
   # directly without per-field subshells, and sort once.
   local META_SLUG META_TITLE META_BLURB META_BLURB_TEXT META_YEAR META_STATUS
   local META_CATEGORY META_COVER META_ORDER META_PUBLICATION META_FEATURED
-  # shellcheck disable=SC2034 # localized so sourcing sidecars does not leak into caller scope
-  local -a META_TAGS META_LINKS
   local pinned sort_order publishable
 
   for meta in "${metas[@]}"; do
@@ -142,8 +140,6 @@ project_records() {
     META_ORDER=
     META_PUBLICATION=
     META_FEATURED=
-    META_TAGS=()
-    META_LINKS=()
     # shellcheck source=/dev/null
     source "$meta"
     pinned=1
