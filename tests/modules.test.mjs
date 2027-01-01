@@ -1124,12 +1124,13 @@ test("a project page asks the route table for its address and indexability", () 
 
 // The page head takes raw text and owns composition and escaping, so these
 // tests cross page_open rather than reading seven layouts' conventions.
-function pageHead(script) {
+function pageHead(script, extraEnv = {}) {
   return shellIn(shellModule, script, {
     SITE_ROOT: root,
     SITE_HOST: "https://example.com",
     DIST: join(tmpdir(), "page-head-dist"),
     IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+    ...extraEnv,
   });
 }
 
@@ -1174,4 +1175,34 @@ test("a page head escapes HTML metacharacters in canonical and og:url addresses"
     false,
     "canonical and og:url must not allow attribute injection",
   );
+});
+
+test("page_open emits standard /assets/ links even when ASSET_BASE or STYLESHEET is set", () => {
+  const page = pageHead(`page_open "Example Site" home "Test Tagline" / true`, {
+    ASSET_BASE: "/custom-assets",
+    STYLESHEET: "/custom-assets/custom.css",
+  });
+  assert.match(
+    page,
+    /<meta property="og:image" content="https:\/\/example\.com\/assets\/sky-poster\.png">/,
+  );
+  assert.match(
+    page,
+    /<meta name="twitter:image" content="https:\/\/example\.com\/assets\/sky-poster\.png">/,
+  );
+  assert.match(
+    page,
+    /<link rel="icon" href="\/assets\/favicon\.png" type="image\/png">/,
+  );
+  assert.match(
+    page,
+    /<link rel="preload" href="\/assets\/fonts\/CommitMonoV143-VF\.woff2" as="font" type="font\/woff2" crossorigin>/,
+  );
+  assert.match(page, /<link rel="stylesheet" href="\/assets\/reset\.css">/);
+  assert.match(page, /<link rel="stylesheet" href="\/assets\/site\.css">/);
+  assert.match(
+    page,
+    /<noscript><img class="sky-poster" src="\/assets\/sky-poster\.svg" alt="" width="1440" height="900"><\/noscript>/,
+  );
+  assert.doesNotMatch(page, /\/custom-assets/);
 });
