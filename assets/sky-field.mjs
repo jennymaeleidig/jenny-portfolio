@@ -246,7 +246,22 @@ function paintField(field, frame) {
   const evolveShiftY = time * evolveSpeed * EVOLVE.driftX * evolveTilt;
   const lift = margin + offsetY;
 
+  const bandCount = bandThresholds.length + 1;
+  const palette = new Uint8Array(bandCount * 3);
+  for (let b = 0; b < bandCount; b += 1) {
+    const colour = ramp[rampIndex(b, tones)];
+    const p = b * 3;
+    palette[p] = colour[0];
+    palette[p + 1] = colour[1];
+    palette[p + 2] = colour[2];
+  }
+
+  const hasEvolve = evolveBias > 0;
+  const hasBands = Boolean(bands);
+  const evolveStart = hasEvolve ? wrap(evolveWhole, width) : 0;
+
   let pixel = 0;
+  let bandIndex = 0;
   for (let y = 0; y < rows; y += 1) {
     const depth = rows > 1 ? y / (rows - 1) : 0;
     const falloffBias = fallBase * depth * 0.55;
@@ -262,72 +277,182 @@ function paintField(field, frame) {
     const skyY = Math.min(Math.max(lift + y, 0), height - 1);
     const skyRow = Math.floor(skyY);
     const skyDepth = skyY - skyRow;
+    const skyUp = 1 - skyDepth;
+    const flatSky = skyDepth === 0;
     const skyRowData = skyRow * width;
     const skyNextData = Math.min(skyRow + 1, height - 1) * width;
 
-    // The flow is interpolated between two rows, then between two columns, so
-    // it slides smoothly instead of stepping one block at a time.
-    const flowY = wrap(evolveShiftY + y, rows);
-    const flowRow = Math.floor(flowY) % rows;
-    const flowNext = (flowRow + 1) % rows;
-    const flowDepth = flowY - Math.floor(flowY);
-    const flowUp = 1 - flowDepth;
-    const flowRowData = flowRow * width;
-    const flowNextData = flowNext * width;
+    let a = whole % width;
+    if (a < 0) a += width;
+    let b = a + 1;
+    if (b >= width) b -= width;
 
-    for (let x = 0; x < cols; x += 1) {
-      let a = (whole + x) % width;
-      if (a < 0) a += width;
-      let b = a + 1;
-      if (b >= width) b -= width;
+    if (hasEvolve) {
+      // The flow is interpolated between two rows, then between two columns, so
+      // it slides smoothly instead of stepping one block at a time.
+      const flowY = wrap(evolveShiftY + y, rows);
+      const flowRow = Math.floor(flowY) % rows;
+      const flowNext = (flowRow + 1) % rows;
+      const flowDepth = flowY - Math.floor(flowY);
+      const flowUp = 1 - flowDepth;
+      const flowRowData = flowRow * width;
+      const flowNextData = flowNext * width;
 
-      let value;
-      if (skyDepth === 0) {
-        value =
-          data[skyRowData + a] * inverse + data[skyRowData + b] * fraction;
+      let ea = evolveStart;
+      let eb = ea + 1;
+      if (eb >= width) eb -= width;
+
+      if (flatSky) {
+        for (let x = 0; x < cols; x += 1) {
+          let value =
+            data[skyRowData + a] * inverse + data[skyRowData + b] * fraction;
+          value = (value - 0.5) * gain + 0.5 - falloffBias - skyBias;
+
+          const here =
+            (flow[flowRowData + ea] * evolveInverse +
+              flow[flowRowData + eb] * evolveFraction) *
+              flowUp +
+            (flow[flowNextData + ea] * evolveInverse +
+              flow[flowNextData + eb] * evolveFraction) *
+              flowDepth;
+          value -= here * 2 * evolveBias;
+
+          if (value < 0) value = 0;
+          else if (value > 1) value = 1;
+          value = value * value * (3 - 2 * value);
+
+          const band = toneIndex(
+            value,
+            bandThresholds,
+            dither,
+            BAYER4[ditherRow + (x & 3)],
+          );
+          if (hasBands) bands[bandIndex] = band;
+          bandIndex += 1;
+
+          const p = band * 3;
+          pixels[pixel] = palette[p];
+          pixels[pixel + 1] = palette[p + 1];
+          pixels[pixel + 2] = palette[p + 2];
+          pixels[pixel + 3] = 255;
+          pixel += 4;
+
+          a = b;
+          b = a + 1;
+          if (b >= width) b -= width;
+          ea = eb;
+          eb = ea + 1;
+          if (eb >= width) eb -= width;
+        }
       } else {
+        for (let x = 0; x < cols; x += 1) {
+          const top =
+            data[skyRowData + a] * inverse + data[skyRowData + b] * fraction;
+          const bottom =
+            data[skyNextData + a] * inverse + data[skyNextData + b] * fraction;
+          let value = top * skyUp + bottom * skyDepth;
+          value = (value - 0.5) * gain + 0.5 - falloffBias - skyBias;
+
+          const here =
+            (flow[flowRowData + ea] * evolveInverse +
+              flow[flowRowData + eb] * evolveFraction) *
+              flowUp +
+            (flow[flowNextData + ea] * evolveInverse +
+              flow[flowNextData + eb] * evolveFraction) *
+              flowDepth;
+          value -= here * 2 * evolveBias;
+
+          if (value < 0) value = 0;
+          else if (value > 1) value = 1;
+          value = value * value * (3 - 2 * value);
+
+          const band = toneIndex(
+            value,
+            bandThresholds,
+            dither,
+            BAYER4[ditherRow + (x & 3)],
+          );
+          if (hasBands) bands[bandIndex] = band;
+          bandIndex += 1;
+
+          const p = band * 3;
+          pixels[pixel] = palette[p];
+          pixels[pixel + 1] = palette[p + 1];
+          pixels[pixel + 2] = palette[p + 2];
+          pixels[pixel + 3] = 255;
+          pixel += 4;
+
+          a = b;
+          b = a + 1;
+          if (b >= width) b -= width;
+          ea = eb;
+          eb = ea + 1;
+          if (eb >= width) eb -= width;
+        }
+      }
+    } else if (flatSky) {
+      for (let x = 0; x < cols; x += 1) {
+        let value =
+          data[skyRowData + a] * inverse + data[skyRowData + b] * fraction;
+        value = (value - 0.5) * gain + 0.5 - falloffBias - skyBias;
+
+        if (value < 0) value = 0;
+        else if (value > 1) value = 1;
+        value = value * value * (3 - 2 * value);
+
+        const band = toneIndex(
+          value,
+          bandThresholds,
+          dither,
+          BAYER4[ditherRow + (x & 3)],
+        );
+        if (hasBands) bands[bandIndex] = band;
+        bandIndex += 1;
+
+        const p = band * 3;
+        pixels[pixel] = palette[p];
+        pixels[pixel + 1] = palette[p + 1];
+        pixels[pixel + 2] = palette[p + 2];
+        pixels[pixel + 3] = 255;
+        pixel += 4;
+
+        a = b;
+        b = a + 1;
+        if (b >= width) b -= width;
+      }
+    } else {
+      for (let x = 0; x < cols; x += 1) {
         const top =
           data[skyRowData + a] * inverse + data[skyRowData + b] * fraction;
         const bottom =
           data[skyNextData + a] * inverse + data[skyNextData + b] * fraction;
-        value = top * (1 - skyDepth) + bottom * skyDepth;
+        let value = top * skyUp + bottom * skyDepth;
+        value = (value - 0.5) * gain + 0.5 - falloffBias - skyBias;
+
+        if (value < 0) value = 0;
+        else if (value > 1) value = 1;
+        value = value * value * (3 - 2 * value);
+
+        const band = toneIndex(
+          value,
+          bandThresholds,
+          dither,
+          BAYER4[ditherRow + (x & 3)],
+        );
+        if (hasBands) bands[bandIndex] = band;
+        bandIndex += 1;
+
+        const p = band * 3;
+        pixels[pixel] = palette[p];
+        pixels[pixel + 1] = palette[p + 1];
+        pixels[pixel + 2] = palette[p + 2];
+        pixels[pixel + 3] = 255;
+        pixel += 4;
+
+        a = b;
+        b = a + 1;
+        if (b >= width) b -= width;
       }
-      value = (value - 0.5) * gain + 0.5 - falloffBias - skyBias;
-
-      if (evolveBias > 0) {
-        let ea = (evolveWhole + x) % width;
-        if (ea < 0) ea += width;
-        let eb = ea + 1;
-        if (eb >= width) eb -= width;
-        const here =
-          (flow[flowRowData + ea] * evolveInverse +
-            flow[flowRowData + eb] * evolveFraction) *
-            flowUp +
-          (flow[flowNextData + ea] * evolveInverse +
-            flow[flowNextData + eb] * evolveFraction) *
-            flowDepth;
-        value -= here * 2 * evolveBias;
-      }
-
-      if (value < 0) value = 0;
-      else if (value > 1) value = 1;
-      value = value * value * (3 - 2 * value);
-
-      const band = toneIndex(
-        value,
-        bandThresholds,
-        dither,
-        BAYER4[ditherRow + (x & 3)],
-      );
-      if (bands) bands[y * cols + x] = band;
-
-      const colour = ramp[rampIndex(band, tones)];
-
-      pixels[pixel] = colour[0];
-      pixels[pixel + 1] = colour[1];
-      pixels[pixel + 2] = colour[2];
-      pixels[pixel + 3] = 255;
-      pixel += 4;
     }
   }
 }

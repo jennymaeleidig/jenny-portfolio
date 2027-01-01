@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -1592,4 +1593,191 @@ test("copy values pins the shipped seeds, not the live visit", () => {
   assert.match(text, /^ {2}seed: 12,$/m);
   assert.match(text, /^ {2}birdSeed: 19,$/m);
   assert.doesNotMatch(text, /987654|123456/, "the live seeds do not leak");
+});
+
+function frameSha256(pixels) {
+  return createHash("sha256").update(pixels).digest("hex");
+}
+
+test("renderFrame and createCpuRenderer match canonical snapshots across light, dark, and mixed frames", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19 };
+  const baseScene = createScene({ config, cols: 96, rows: 54, cellPx: 2 });
+  const cases = [
+    {
+      name: "light",
+      state: {
+        time: 2.5,
+        offset: 7.3,
+        offsetY: baseScene.offsetY,
+        dark: false,
+      },
+      hash: "7d9eef6c82c3fa35d715c05c3cb2c7d2d46ac2e3fdef2f2e07344b3547fb859e",
+    },
+    {
+      name: "dark",
+      state: { time: 2.5, offset: 7.3, offsetY: baseScene.offsetY, dark: true },
+      hash: "0d4de27245d2abfe092f0da435ca363f27f61959b1f4d0eb1d34ef9220f37b50",
+    },
+    {
+      name: "mix",
+      state: {
+        time: 4.2,
+        offset: -13.7,
+        offsetY: baseScene.offsetY + 0.35,
+        mix: 0.45,
+      },
+      hash: "a99f2e3f306de732fb3fe65a0004799e0085696161f0cef60dbf0326b9992f9c",
+    },
+  ];
+
+  for (const { name, state, hash: expectedHash } of cases) {
+    const directScene = createScene({ config, cols: 96, rows: 54, cellPx: 2 });
+    const directPixels = renderFrame({
+      field: directScene.field,
+      config,
+      starLayer: directScene.starLayer,
+      birdLayer: directScene.birdLayer,
+      ...state,
+    });
+    assert.equal(
+      frameSha256(directPixels),
+      expectedHash,
+      `renderFrame ${name} snapshot must remain bit-identical`,
+    );
+
+    const rendererScene = createScene({
+      config,
+      cols: 96,
+      rows: 54,
+      cellPx: 2,
+    });
+    const renderer = createCpuRenderer({ config, scene: rendererScene });
+    const rendered = renderer.render(state).pixels;
+    assert.equal(
+      frameSha256(rendered),
+      expectedHash,
+      `createCpuRenderer ${name} snapshot must remain bit-identical`,
+    );
+    assert.deepEqual([...rendered], [...directPixels]);
+  }
+});
+
+test("sparse star layers handle zero density and match dense owner buffers", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19, starDensity: 0 };
+  const scene = createScene({ config, cols: 64, rows: 36, cellPx: 2 });
+
+  assert.equal(scene.starLayer.occupiedIndex.length, 0);
+  assert.equal(scene.starLayer.occupiedBayer.length, 0);
+
+  const pixels = renderFrame({
+    field: scene.field,
+    config,
+    starLayer: scene.starLayer,
+    birdLayer: scene.birdLayer,
+    time: 3.1,
+    offset: -4.2,
+    offsetY: scene.offsetY,
+    dark: true,
+  });
+  assert.equal(
+    frameSha256(pixels),
+    "378bb7697b75ad8aa390bd5e76edccd365d3f677a037f670bcd714937fe8e34e",
+  );
+
+  const denseLayer = createStarLayer(starLayout);
+  const expectedIndices = [];
+  for (let i = 0; i < denseLayer.owner.length; i += 1) {
+    if (denseLayer.owner[i] >= 0) expectedIndices.push(i);
+  }
+  assert.deepEqual([...denseLayer.occupiedIndex], expectedIndices);
+  for (let i = 0; i < denseLayer.occupiedIndex.length; i += 1) {
+    const index = denseLayer.occupiedIndex[i];
+    const x = index % starLayout.cols;
+    const y = Math.floor(index / starLayout.cols);
+    assert.equal(
+      denseLayer.occupiedBayer[i],
+      BAYER4[(y & 3) * 4 + (x & 3)],
+      `occupiedBayer[${i}] matches BAYER4 at (${x}, ${y})`,
+    );
+  }
+});
+
+test("paintField handles disabled evolution, missing bands, and negative offsets", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19, evolve: 0 };
+  const scene = createScene({ config, cols: 64, rows: 36, cellPx: 2 });
+
+  const pixels = renderFrame({
+    field: scene.field,
+    config,
+    time: 5.5,
+    offset: -21.4,
+    offsetY: scene.offsetY + 0.6,
+    dark: false,
+  });
+  assert.equal(
+    frameSha256(pixels),
+    "c68f765d8382289d1f9d1a27256c592b6d3e9485e8aad834b8bb1a02b5696586",
+  );
+
+  const bands = new Uint8Array(scene.field.cols * scene.field.rows);
+  const flatPixels = renderFrame({
+    field: scene.field,
+    bands,
+    config,
+    time: 5.5,
+    offset: -21.4,
+    offsetY: scene.offsetY,
+    dark: false,
+  });
+  for (let i = 0; i < bands.length; i += 1) {
+    const colour = RAMP[rampIndex(bands[i], config.tones)];
+    assert.equal(flatPixels[i * 4], colour[0]);
+    assert.equal(flatPixels[i * 4 + 1], colour[1]);
+    assert.equal(flatPixels[i * 4 + 2], colour[2]);
+  }
+});
+
+test("createCpuRenderer matches canonical snapshots across viewport resizes", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19 };
+  const smallScene = createScene({ config, cols: 48, rows: 27, cellPx: 2 });
+  const renderer = createCpuRenderer({ config, scene: smallScene });
+  const firstSurface = renderer.surface;
+
+  const firstPixels = renderer.render({
+    time: 1.2,
+    offset: 3.4,
+    dark: true,
+  }).pixels;
+  assert.equal(
+    frameSha256(firstPixels),
+    "bcb779d19ca68052a747d0fd1e559b58d3c75df10e6ed864cfcd2882b670d704",
+  );
+
+  const sameSizeScene = createScene({ config, cols: 48, rows: 27, cellPx: 2 });
+  renderer.setScene(sameSizeScene);
+  assert.equal(
+    renderer.surface,
+    firstSurface,
+    "same grid dimensions reuse the surface",
+  );
+
+  const largeScene = createScene({ config, cols: 80, rows: 45, cellPx: 2 });
+  renderer.setScene(largeScene);
+  assert.notEqual(
+    renderer.surface,
+    firstSurface,
+    "resized grid reallocates the surface",
+  );
+  assert.equal(renderer.surface.cols, 80);
+  assert.equal(renderer.surface.rows, 45);
+
+  const resizedPixels = renderer.render({
+    time: 1.2,
+    offset: 3.4,
+    mix: 0.5,
+  }).pixels;
+  assert.equal(
+    frameSha256(resizedPixels),
+    "d8228c19a63e47f76a5ec8a000518cb17e6193f049750f86933cf6eacab778a1",
+  );
 });
