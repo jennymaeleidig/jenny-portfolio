@@ -24,9 +24,9 @@ shell_head() {
   # The host the sitemap writes against, so a page's canonical URL and its
   # sitemap entry cannot disagree. A page with nowhere to point is a build
   # error, the same as a build with no host to write a sitemap for.
-  local site=${SITE_HOST:-${BLOG_HOST:-}}
+  local site=${SITE_HOST:-}
   if [[ -z $site ]]; then
-    echo "error: SITE_HOST or BLOG_HOST is required to address a page" >&2
+    echo "error: SITE_HOST is required to address a page" >&2
     exit 1
   fi
   site=${site%/}
