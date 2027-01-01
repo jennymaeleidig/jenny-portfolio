@@ -50,8 +50,51 @@ jobs:
         with:
           path: dist
 
+  verify-bash32:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install macOS build dependencies
+        run: brew install cmark-gfm gawk gnu-sed grep coreutils
+
+      - name: Pin stock macOS Bash 3.2
+        shell: /bin/bash {0}
+        run: |
+          set -euo pipefail
+          shim_dir="${RUNNER_TEMP}/bash32-bin"
+          mkdir -p "$shim_dir"
+          ln -sf /bin/bash "$shim_dir/bash"
+          echo "$shim_dir" >> "$GITHUB_PATH"
+          PATH="$shim_dir:$PATH"
+          hash -r
+          resolved_bash=$(command -v bash)
+          bash_version=$(bash --version)
+          echo "Resolved bash: $resolved_bash"
+          printf '%s\n' "$bash_version"
+          if [[ "$resolved_bash" != "$shim_dir/bash" ]] || [[ "$bash_version" != *"version 3.2"* ]]; then
+            echo "error: expected stock macOS Bash 3.2" >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
   deploy:
-    needs: build
+    needs: [build, verify-bash32]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
