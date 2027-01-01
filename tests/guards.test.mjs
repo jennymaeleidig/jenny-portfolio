@@ -75,6 +75,35 @@ colour: blue
   );
 });
 
+test("the build fails, naming the file, on a non-scalar career field", () => {
+  const career = mkdtempSync(join(tmpdir(), "portfolio-career-list-"));
+  mkdirSync(join(career, "experience"), { recursive: true });
+  writeFileSync(
+    join(career, "experience", "non-scalar.md"),
+    `---
+employer: Captech
+location: Richmond, VA
+title: Engineer
+start: 2020
+end: 2021
+tags:
+  - bash
+---
+`,
+  );
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-career-list-dist-"));
+
+  assert.throws(
+    () => build(dist, { CAREER_DIR: career }),
+    (error) => {
+      const failure = /** @type {{ stderr?: string, message?: string }} */ (
+        error
+      );
+      return /non-scalar\.md/.test(String(failure.stderr ?? failure.message));
+    },
+  );
+});
+
 test("the build fails on a filename jenny would eval unsafely", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-filename-"));
   const dist = mkdtempSync(join(tmpdir(), "portfolio-filename-dist-"));
@@ -987,8 +1016,14 @@ PATH=${JSON.stringify(realPath)} exec ${tool} "$@"
 
   assert.equal(counts.basename, 0, "stage.sh must not spawn basename");
   assert.equal(counts.head, 0, "stage.sh must not spawn head");
-  assert.equal(counts.sed, 0, "stage.sh must not spawn sed");
-  assert.equal(counts.cut, 0, "stage.sh must not spawn cut");
+  assert.ok(
+    counts.sed <= 1,
+    `stage.sh should spawn sed at most once (for .catalogue.usv), saw ${counts.sed}`,
+  );
+  assert.ok(
+    counts.cut <= 1,
+    `stage.sh should spawn cut at most once (for .catalogue.usv), saw ${counts.cut}`,
+  );
   assert.equal(counts.grep, 0, "stage.sh must not spawn grep");
   assert.ok(
     counts.mkdir <= 1,
