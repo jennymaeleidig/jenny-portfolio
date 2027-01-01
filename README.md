@@ -79,16 +79,20 @@ the no-canvas fallback, while the share card stays the light poster.
 
 ### Build modes
 
-There are two ways to build, and the only difference is the sky's tuning
-panel. Everything else (content, routes, CSS, the sky itself) is identical.
+There are two ways to build. `make dev` adds the sky's tuning panel and forces
+the CPU sky renderer so tuning targets the canonical pure-JS core (see
+[ADR 0007](docs/adr/0007-the-pure-sky-core-is-the-sky-canonical-reference.md));
+use `make build` to test the production WebGL2 path. Content, routes, and CSS
+are identical across both modes.
 
-|                         | `make build` (production) | `make dev` (development)               |
-| ----------------------- | ------------------------- | -------------------------------------- |
-| `dist/`                 | the tree CI deploys       | the same tree plus the panel           |
-| `<body>`                | `<body>`                  | `<body data-sky-levers>`               |
-| script tag              | none                      | `/assets/sky-levers.mjs` on every page |
-| `assets/sky-levers.mjs` | not emitted               | emitted                                |
-| `globalThis.skyLevers`  | never published           | published by `assets/sky.js`           |
+|                         | `make build` (production)                                       | `make dev` (development)                                                                                   |
+| ----------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `dist/`                 | the tree CI deploys                                             | the same tree plus the panel                                                                               |
+| sky renderer            | WebGL2, falling back to CPU on reduced motion or without WebGL2 | forced CPU renderer                                                                                        |
+| `<body>`                | `<body>`                                                        | `<body data-sky-levers>` on `layouts/shell.sh` pages (plain `<body>` on redirects like `/work/index.html`) |
+| script tag              | none                                                            | `/assets/sky-levers.mjs` on `layouts/shell.sh` pages (omitted on redirects like `/work/index.html`)        |
+| `assets/sky-levers.mjs` | not emitted                                                     | emitted                                                                                                    |
+| `globalThis.skyLevers`  | never published                                                 | published by `assets/sky.js`                                                                               |
 
 ```sh
 make dev                      # dist/ with the panel
