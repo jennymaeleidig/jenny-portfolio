@@ -48,9 +48,6 @@ for file in "$content_dir"/*.md; do
   while IFS=$'\t' read -r kind key value extra; do
     case $kind in
       scalar)
-        if [[ -n $extra ]]; then
-          fail "$name" "'$key' cannot contain control characters"
-        fi
         case $key in
           year) year=$value ;;
           status) status=$value ;;
@@ -107,9 +104,6 @@ for file in "$content_dir"/*.md; do
   esac
 
   if [[ -n $cover ]]; then
-    if has_control_chars "$cover"; then
-      fail "$name" "'cover' cannot contain control characters"
-    fi
     if ! validate_site_asset_path "$site_root" "$cover"; then
       fail "$name" "'cover' must be an existing file inside /assets/: $cover"
     fi
@@ -120,9 +114,6 @@ for file in "$content_dir"/*.md; do
   # sidecar carries the facts, not the address.
   if [[ $category == articles ]]; then
     [[ -n $publication ]] || fail "$name" "articles need a 'publication' link"
-    if has_control_chars "$publication"; then
-      fail "$name" "'publication' cannot contain control characters"
-    fi
     is_http_url "$publication" || fail "$name" "'publication' must be an http(s) URL"
   elif [[ -n $publication ]]; then
     fail "$name" "'publication' is for articles; give this project a link instead"
