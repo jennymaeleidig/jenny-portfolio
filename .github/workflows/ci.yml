@@ -39,6 +39,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Smoke test production build
+        run: npm run smoke
+
       - name: Test
         run: npm test
 
@@ -82,3 +85,11 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Verify Bash 3.2 compatibility test ran
+        run: |
+          output=$(node --test --test-reporter=tap --test-name-pattern="bash 3\.2" tests/modules.test.mjs)
+          printf '%s\n' "$output"
+          grep -Eq '^# pass [1-9]' <<< "$output"
+          grep -Eq '^# fail 0$' <<< "$output"
+          grep -Eq '^ok [0-9]+ - a sidecar value survives the bash 3\.2 quoting floor$' <<< "$output"
