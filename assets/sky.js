@@ -138,7 +138,7 @@ if (sky && canvas) {
       });
     }
 
-    function resize() {
+    function resize({ force = false } = {}) {
       const previousCellPx = cellPx;
       const layout = frameLayout({
         width: window.innerWidth,
@@ -146,6 +146,15 @@ if (sky && canvas) {
         dpr: window.devicePixelRatio || 1,
         cell: config.cell,
       });
+      if (
+        !force &&
+        scene &&
+        layout.cols === scene.field.cols &&
+        layout.rows === scene.field.rows &&
+        layout.cellPx === cellPx
+      ) {
+        return;
+      }
       cellPx = layout.cellPx;
 
       // The canvas gets an explicit CSS size that is an exact multiple of the
@@ -167,6 +176,7 @@ if (sky && canvas) {
         cols: layout.cols,
         rows: layout.rows,
         cellPx,
+        pannable: document.body.hasAttribute("data-sky-levers"),
       });
       renderer.setScene(scene);
       draw();
@@ -216,7 +226,7 @@ if (sky && canvas) {
       stop();
     });
     canvas.addEventListener("webglcontextrestored", () => {
-      resize();
+      resize({ force: true });
       start();
     });
 
@@ -301,11 +311,13 @@ if (sky && canvas) {
       globalThis.skyLevers = {
         config,
         redraw: draw,
-        rebuild: resize,
+        rebuild: () => resize({ force: true }),
         rebuildBirds,
         restart: start,
       };
-      document.dispatchEvent(new Event("skyleversready"));
+      if (typeof document.dispatchEvent === "function") {
+        document.dispatchEvent(new Event("skyleversready"));
+      }
     }
 
     resize();
