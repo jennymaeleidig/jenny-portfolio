@@ -6,22 +6,25 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { FIXTURE_ENV, buildScript } from "./support/site.mjs";
 
 // The shell modules are tested through the same interface a layout crosses:
 // source the module, call the accessor, read the output.
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(import.meta.dirname, "..");
 const lib = join(root, "scripts", "lib.sh");
 const identity = join(root, "scripts", "identity.sh");
 const projects = join(root, "scripts", "projects.sh");
 const career = join(root, "scripts", "career.sh");
 const routes = join(root, "scripts", "routes.sh");
 const shellModule = join(root, "layouts", "shell.sh");
+const tabsModule = join(root, "layouts", "tabs.sh");
 
 function shellIn(module, script, env = {}) {
   return execFileSync(
@@ -653,6 +656,123 @@ test(
   },
 );
 
+test("html_escape and _html_escape escape &, <, >, and double quotes while leaving single quotes intact", () => {
+  /** @type {Array<[string, string, string]>} */
+  const cases = [
+    ["plain text", "Hello world", "Hello world"],
+    ["ampersand", "A & B & C", "A &amp; B &amp; C"],
+    [
+      "angle brackets",
+      "<script>alert(1)</script>",
+      "&lt;script&gt;alert(1)&lt;/script&gt;",
+    ],
+    ["double quotes", 'say "hi"', "say &quot;hi&quot;"],
+    ["single quotes stay unescaped", "Jenny's 'build'", "Jenny's 'build'"],
+    [
+      "combined HTML characters",
+      `AT&T <"1" & '2'>`,
+      "AT&amp;T &lt;&quot;1&quot; &amp; '2'&gt;",
+    ],
+    ["already escaped entity", "&amp;", "&amp;amp;"],
+    ["empty string", "", ""],
+    [
+      "multiline text",
+      "line 1 & <tag>\nline 2 \"quote\" 'single'",
+      "line 1 &amp; &lt;tag&gt;\nline 2 &quot;quote&quot; 'single'",
+    ],
+    ["backslashes and format chars", "a\\b %s -n", "a\\b %s -n"],
+  ];
+
+  for (const [name, input, expected] of cases) {
+    assert.equal(
+      shell(`set -u\nhtml_escape "$INPUT"`, { INPUT: input }),
+      expected,
+      `html_escape: ${name}`,
+    );
+    assert.equal(
+      shell(`set -u\nout=""\n_html_escape out "$INPUT"\nprintf '%s' "$out"`, {
+        INPUT: input,
+      }),
+      expected,
+      `_html_escape: ${name}`,
+    );
+  }
+
+  // Omitted argument under set -u produces an empty string.
+  assert.equal(shell(`set -u\nhtml_escape`), "");
+  assert.equal(
+    shell(`set -u\nout="x"\n_html_escape out\nprintf '%s' "$out"`),
+    "",
+  );
+
+  // In-place assignment into the same variable works safely.
+  assert.equal(
+    shell(
+      `set -u\ntext='a & <b> "c"'\n_html_escape text "$text"\nprintf '%s' "$text"`,
+    ),
+    "a &amp; &lt;b&gt; &quot;c&quot;",
+  );
+});
+
+test("html_escape produces identical output with patsub_replacement enabled or disabled", () => {
+  const input = `A & <"B"> 'C'`;
+  const expected = "A &amp; &lt;&quot;B&quot;&gt; 'C'";
+  for (const flag of ["-s", "-u"]) {
+    const output = shell(
+      `shopt ${flag} patsub_replacement 2>/dev/null || true\nhtml_escape "$INPUT"`,
+      { INPUT: input },
+    );
+    assert.equal(output, expected, `shopt ${flag} patsub_replacement`);
+  }
+});
+
+test("html_escape and _html_escape run in pure Bash without invoking sed", () => {
+  const input = `A & <"B"> 'C'\nline 2`;
+  const expected = "A &amp; &lt;&quot;B&quot;&gt; 'C'\nline 2";
+  assert.equal(
+    shell(`PATH=""\nhtml_escape "$INPUT"`, { INPUT: input }),
+    expected,
+  );
+  assert.equal(
+    shell(`PATH=""\n_html_escape out "$INPUT"\nprintf '%s' "$out"`, {
+      INPUT: input,
+    }),
+    expected,
+  );
+});
+
+test(
+  "html_escape and _html_escape survive the bash 3.2 compatibility floor",
+  { skip: bash32 ? false : "/bin/bash is not bash 3.2" },
+  () => {
+    const input = `AT&T <"1" & '2'>\nline 2`;
+    const expected = "AT&amp;T &lt;&quot;1&quot; &amp; '2'&gt;\nline 2";
+    const escaped = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        `set -u\nsource ./scripts/lib.sh\nPATH=""\nhtml_escape "$1"`,
+        "modules-test",
+        input,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(escaped, expected);
+
+    const inPlace = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        `set -u\nsource ./scripts/lib.sh\nPATH=""\n_html_escape out "$1"\nprintf '%s' "$out"`,
+        "modules-test",
+        input,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(inPlace, expected);
+  },
+);
+
 test("lists, mappings and unparseable lines keep their record shapes", () => {
   const file = page(
     [
@@ -892,6 +1012,154 @@ test("an unknown project field is an error, not an empty column", () => {
   assert.throws(() =>
     shellIn(projects, "project_show alpha href", { META_DIR: dir }),
   );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug nonsense", { META_DIR: dir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug links", { META_DIR: dir }),
+  );
+});
+
+test("project_records projects from the staged catalogue index and falls back to raw sidecars when missing or stale", () => {
+  const work = mkdtempSync(join(tmpdir(), "projects-staged-"));
+  const contentDir = join(work, "content");
+  const stagingDir = join(work, "staging");
+  const metaDir = join(work, "meta");
+  mkdirSync(contentDir);
+  mkdirSync(stagingDir);
+  mkdirSync(metaDir);
+
+  writeFileSync(
+    join(contentDir, "pinned-two.md"),
+    "---\nyear: 2020\nstatus: shipped\ncategory: games\norder: 2\n---\n\n# Pinned Two\n\nSecond pinned project.\n",
+  );
+  writeFileSync(
+    join(contentDir, "pinned-one.md"),
+    "---\nyear: 2019\nstatus: shipped\ncategory: software\norder: 1\n---\n\n# Pinned One\n\nFirst pinned project.\n",
+  );
+  writeFileSync(
+    join(contentDir, "zeta-2026.md"),
+    "---\nyear: 2026\nstatus: shipped\ncategory: software\nfeatured: true\n---\n\n# Zeta\n\nNewest software.\n",
+  );
+  writeFileSync(
+    join(contentDir, "essay-2026.md"),
+    "---\nyear: 2026\nstatus: shipped\ncategory: articles\npublication: https://example.com/essay\n---\n\n# Essay\n\nAn external article.\n",
+  );
+  writeFileSync(
+    join(contentDir, "older-2024.md"),
+    "---\nyear: 2024\nstatus: shipped\ncategory: games\n---\n\n# Older\n\nOlder game.\n",
+  );
+
+  execFileSync(
+    join(root, "scripts", "stage.sh"),
+    [contentDir, stagingDir, metaDir, root],
+    { cwd: root, encoding: "utf8" },
+  );
+
+  const indexPath = join(metaDir, ".catalogue.usv");
+  assert.equal(
+    existsSync(indexPath),
+    true,
+    "stage.sh must write .catalogue.usv",
+  );
+  assert.equal(
+    readFileSync(indexPath, "utf8").includes("/projects/"),
+    false,
+    "the staged catalogue index must not store route addresses",
+  );
+
+  const expected =
+    [
+      "2019\u001fpinned-one\u001ftrue\u001f1\u001fsoftware\u001f",
+      "2020\u001fpinned-two\u001ftrue\u001f2\u001fgames\u001f",
+      "2026\u001fessay-2026\u001ffalse\u001f\u001farticles\u001fhttps://example.com/essay",
+      "2026\u001fzeta-2026\u001ftrue\u001f\u001fsoftware\u001f",
+      "2024\u001folder-2024\u001ftrue\u001f\u001fgames\u001f",
+    ].join("\n") + "\n";
+
+  // Fast path: staged index projection in arbitrary caller order.
+  assert.equal(
+    shellIn(
+      projects,
+      "project_records year slug publishable order category publication",
+      { META_DIR: metaDir },
+    ),
+    expected,
+  );
+
+  // Unknown field validation must still fail when the staged index is present.
+  assert.throws(() =>
+    shellIn(projects, "project_records slug nonsense", { META_DIR: metaDir }),
+  );
+  assert.throws(() =>
+    shellIn(projects, "project_records slug tags", { META_DIR: metaDir }),
+  );
+
+  // Stale index fallback: a sidecar newer than .catalogue.usv bypasses the index.
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(indexPath, past, past);
+  projectSidecar(metaDir, "fresh-top", {
+    META_YEAR: "2018",
+    META_ORDER: "0",
+    META_CATEGORY: "hardware",
+  });
+  const staleRows = shellIn(projects, "project_records slug order category", {
+    META_DIR: metaDir,
+  });
+  assert.equal(
+    staleRows.split("\n")[0],
+    "fresh-top\u001f0\u001fhardware",
+    "a sidecar newer than .catalogue.usv must trigger the fallback scan",
+  );
+
+  // Missing index fallback: deleting .catalogue.usv and the extra sidecar matches staged order.
+  rmSync(indexPath);
+  rmSync(join(metaDir, "fresh-top.sh"));
+  assert.equal(
+    shellIn(
+      projects,
+      "project_records year slug publishable order category publication",
+      { META_DIR: metaDir },
+    ),
+    expected,
+  );
+});
+
+test("project_row_records filters by --category without altering href resolution", () => {
+  const dir = projectDir();
+  projectSidecar(dir, "article", {
+    META_CATEGORY: "articles",
+    META_PUBLICATION: "'https://example.com/article'",
+  });
+  projectSidecar(dir, "tool", { META_CATEGORY: "software" });
+  projectSidecar(dir, "game", { META_CATEGORY: "games" });
+  const dist = mkdtempSync(join(tmpdir(), "routes-category-"));
+
+  assert.equal(
+    shellIn(
+      routes,
+      "project_row_records --category software href slug category",
+      {
+        META_DIR: dir,
+        DIST: dist,
+      },
+    ),
+    "/projects/tool/\u001ftool\u001fsoftware\n",
+  );
+  assert.equal(
+    shellIn(routes, "project_row_records --category articles href slug", {
+      META_DIR: dir,
+      DIST: dist,
+    }),
+    "https://example.com/article\u001farticle\n",
+  );
+  assert.equal(
+    shellIn(routes, 'project_row_records --category "" slug', {
+      META_DIR: dir,
+      DIST: dist,
+    }),
+    "article\ngame\ntool\n",
+  );
 });
 
 // A career entry on disk, so the career module is read the way the layout
@@ -1003,6 +1271,87 @@ test("an unknown career field fails, naming the file", () => {
   );
 });
 
+test("non-scalar and malformed career frontmatter lines fail, naming the file", () => {
+  const cases = [
+    [
+      "experience",
+      "list-field",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\ntags:\n  - bash",
+    ],
+    [
+      "experience",
+      "nested-map",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nmeta:\n  team: platform",
+    ],
+    [
+      "experience",
+      "links-list",
+      'employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nlinks:\n  - title: "Site"\n    url: "https://example.com"',
+    ],
+    [
+      "experience",
+      "malformed-line",
+      "employer: Captech\nlocation: Richmond, VA\ntitle: Engineer\nstart: 2020\nend: 2021\nnot valid yaml",
+    ],
+    [
+      "education",
+      "edu-list",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nhonors:\n  - Dean's List",
+    ],
+    [
+      "education",
+      "edu-map",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nmeta:\n  track: systems",
+    ],
+    [
+      "education",
+      "edu-malformed",
+      "institution: Test College\nlocation: Richmond, VA\ndegree: BS, CS\nstart: 2020\nend: 2024\nnot valid yaml",
+    ],
+  ];
+
+  for (const [section, name, frontmatter] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), `career-${name}-`));
+    careerEntry(dir, section, name, frontmatter);
+
+    assert.throws(
+      () => shellIn(career, `career_section_records ${section} "${dir}"`),
+      (error) => {
+        const failure = /** @type {{ stderr?: string, message?: string }} */ (
+          error
+        );
+        return new RegExp(`${name}\\.md`).test(
+          String(failure.stderr ?? failure.message),
+        );
+      },
+      `${section}/${name}.md must fail validation`,
+    );
+  }
+});
+
+test("date_label prints out-of-range YYYY-MM months and freeform dates unchanged", () => {
+  assert.equal(shellIn(career, `date_label "2024-00"`), "2024-00");
+  assert.equal(shellIn(career, `date_label "2024-13"`), "2024-13");
+  assert.equal(shellIn(career, `date_label "Spring 2024"`), "Spring 2024");
+  assert.equal(shellIn(career, `date_label "2024-01"`), "January 2024");
+  assert.equal(shellIn(career, `date_label "2024-12"`), "December 2024");
+  assert.equal(shellIn(career, `date_label "2024"`), "2024");
+  assert.equal(shellIn(career, `date_label "present"`), "Present");
+  assert.equal(shellIn(career, `date_label ""`), "Present");
+
+  const dir = mkdtempSync(join(tmpdir(), "career-dates-"));
+  careerEntry(
+    dir,
+    "education",
+    "fallback-dates",
+    "institution: Example College\nlocation: Richmond, VA\ndegree: BS\nstart: 2024-00\nend: 2024-13",
+  );
+  assert.equal(
+    shellIn(career, `career_section_records education "${dir}"`),
+    "disclosure\u001fBS - Example College\u001fRichmond, VA\u001f2024-00 – 2024-13\u001f\u001f\n",
+  );
+});
+
 test("career_check_field rejects unit separator and tab delimiters", () => {
   assert.throws(() =>
     shellIn(career, `career_check_field test.md note $'a\\037b'`),
@@ -1042,9 +1391,9 @@ test("scripts/build.sh rejects an education file with a unit-separator-injected 
   );
 
   const dist = join(work, "dist");
-  const result = spawnSync(join(root, "scripts", "build.sh"), [dist], {
+  const result = spawnSync(buildScript, [dist], {
     cwd: root,
-    env: { ...process.env, CAREER_DIR: testCareerDir },
+    env: { ...process.env, ...FIXTURE_ENV, CAREER_DIR: testCareerDir },
     encoding: "utf8",
   });
 
@@ -1085,9 +1434,9 @@ test("scripts/build.sh rejects a career body file that resolves outside CAREER_D
   symlinkSync(outsideFile, join(testCareerDir, "experience", "escape.md"));
 
   const dist = join(work, "dist");
-  const result = spawnSync(join(root, "scripts", "build.sh"), [dist], {
+  const result = spawnSync(buildScript, [dist], {
     cwd: root,
-    env: { ...process.env, CAREER_DIR: testCareerDir },
+    env: { ...process.env, ...FIXTURE_ENV, CAREER_DIR: testCareerDir },
     encoding: "utf8",
   });
 
@@ -1237,14 +1586,145 @@ test("a project page asks the route table for its address and indexability", () 
   );
 });
 
+test("repeated route_address calls resolve from cache without re-reading vocabulary or spawning external tools", () => {
+  const vocab = mkdtempSync(join(tmpdir(), "routes-cache-vocab-"));
+  writeFileSync(join(vocab, "categories"), "games=Games\nsound=Sound\n");
+  writeFileSync(
+    join(vocab, "career-sections"),
+    "experience=Experience\nskills=Skills\n",
+  );
+
+  const output = shellIn(
+    routes,
+    `set -euo pipefail
+rm -f "${vocab}/categories" "${vocab}/career-sections"
+PATH=""
+layout_route_records() { echo "unexpected layout_route_records call" >&2; return 1; }
+route_output() { echo "unexpected route_output call" >&2; return 1; }
+printf '%s\\n' \\
+  "$(route_address home)" \\
+  "$(route_address work)" \\
+  "$(route_address work games)" \\
+  "$(route_address work sound)" \\
+  "$(route_address career)" \\
+  "$(route_address career experience)" \\
+  "$(route_address career skills)" \\
+  "$(route_address about)" \\
+  "$(route_address now)" \\
+  "$(route_address 404)"`,
+    { VOCABULARY_DIR: vocab },
+  );
+
+  assert.equal(
+    output,
+    `${[
+      "/",
+      "/work/projects/",
+      "/work/games/",
+      "/work/sound/",
+      "/work/career/",
+      "/work/career/experience/",
+      "/work/career/skills/",
+      "/about/",
+      "/now/",
+      "/404/",
+    ].join("\n")}\n`,
+  );
+
+  const unknownLayout = spawnSync(
+    "bash",
+    [
+      "-c",
+      'set -euo pipefail; source "$1"; PATH=""; route_address nonsense',
+      "_",
+      routes,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.notEqual(unknownLayout.status, 0);
+  assert.equal(unknownLayout.stderr, "error: no route for layout 'nonsense'\n");
+
+  const unknownArg = spawnSync(
+    "bash",
+    [
+      "-c",
+      'set -euo pipefail; source "$1"; PATH=""; route_address work nonsense',
+      "_",
+      routes,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.notEqual(unknownArg.status, 0);
+  assert.equal(
+    unknownArg.stderr,
+    "error: no route for layout 'work' with argument 'nonsense'\n",
+  );
+});
+
+test("changing vocabulary_dir invalidates and rebuilds the layout route cache", () => {
+  const dirA = mkdtempSync(join(tmpdir(), "routes-vocab-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "routes-vocab-b-"));
+  writeFileSync(join(dirA, "categories"), "games=Games\n");
+  writeFileSync(join(dirA, "career-sections"), "experience=Experience\n");
+  writeFileSync(join(dirB, "categories"), "robotics=Robotics\n");
+  writeFileSync(join(dirB, "career-sections"), "talks=Talks\n");
+
+  const output = shellIn(
+    routes,
+    `set -euo pipefail
+PATH=""
+printf '%s\\n' "$(route_address work games)"
+vocabulary_dir="${dirB}"
+printf '%s\\n' "$(route_address work robotics)"
+printf '%s\\n' "$(route_address career talks)"
+if route_address work games 2>/dev/null; then
+  echo "stale route survived" >&2
+  exit 1
+fi`,
+    { VOCABULARY_DIR: dirA },
+  );
+
+  assert.equal(output, "/work/games/\n/work/robotics/\n/work/career/talks/\n");
+});
+
+test("layout_route_records skips output resolution when output is not requested and handles empty vocabularies under set -u", () => {
+  const emptyVocab = mkdtempSync(join(tmpdir(), "routes-empty-vocab-"));
+  writeFileSync(join(emptyVocab, "categories"), "# no categories\n\n");
+  writeFileSync(join(emptyVocab, "career-sections"), "# no sections\n");
+
+  const output = shellIn(
+    routes,
+    `set -euo pipefail
+unset DIST
+PATH=""
+route_output() { echo "unexpected route_output call" >&2; return 1; }
+layout_route_records address layout argument`,
+    { VOCABULARY_DIR: emptyVocab },
+  );
+
+  assert.equal(
+    output,
+    `${[
+      "/\u001fhome\u001f",
+      "/work/projects/\u001fwork\u001f",
+      "/work/\u001fredirect\u001f/work/projects/",
+      "/work/career/\u001fcareer\u001f",
+      "/about/\u001fabout\u001f",
+      "/now/\u001fnow\u001f",
+      "/404/\u001f404\u001f",
+    ].join("\n")}\n`,
+  );
+});
+
 // The page head takes raw text and owns composition and escaping, so these
 // tests cross page_open rather than reading seven layouts' conventions.
-function pageHead(script) {
+function pageHead(script, extraEnv = {}) {
   return shellIn(shellModule, script, {
     SITE_ROOT: root,
     SITE_HOST: "https://example.com",
     DIST: join(tmpdir(), "page-head-dist"),
     IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+    ...extraEnv,
   });
 }
 
@@ -1288,5 +1768,219 @@ test("a page head escapes HTML metacharacters in canonical and og:url addresses"
     page.includes('data-canary="1'),
     false,
     "canonical and og:url must not allow attribute injection",
+  );
+});
+
+test("page_open emits standard /assets/ links even when ASSET_BASE or STYLESHEET is set", () => {
+  const page = pageHead(`page_open "Example Site" home "Test Tagline" / true`, {
+    ASSET_BASE: "/custom-assets",
+    STYLESHEET: "/custom-assets/custom.css",
+  });
+  assert.match(
+    page,
+    /<meta property="og:image" content="https:\/\/example\.com\/assets\/sky-poster\.png">/,
+  );
+  assert.match(
+    page,
+    /<meta name="twitter:image" content="https:\/\/example\.com\/assets\/sky-poster\.png">/,
+  );
+  assert.match(
+    page,
+    /<link rel="icon" href="\/assets\/favicon\.png" type="image\/png">/,
+  );
+  assert.match(
+    page,
+    /<link rel="preload" href="\/assets\/fonts\/CommitMonoV143-VF\.woff2" as="font" type="font\/woff2" crossorigin>/,
+  );
+  assert.match(page, /<link rel="stylesheet" href="\/assets\/reset\.css">/);
+  assert.match(page, /<link rel="stylesheet" href="\/assets\/site\.css">/);
+  assert.match(
+    page,
+    /<noscript><img class="sky-poster" src="\/assets\/sky-poster\.svg" alt="" width="1440" height="900"><\/noscript>/,
+  );
+  assert.doesNotMatch(page, /\/custom-assets/);
+});
+
+test("a page head emits modulepreload links under /assets/ for the shared static modules only", () => {
+  const expected = [
+    "nav.js",
+    "sky-birds.mjs",
+    "sky-config.mjs",
+    "sky-core.mjs",
+    "sky-field.mjs",
+    "sky-stars.mjs",
+    "sky-tone.mjs",
+    "sky.js",
+    "theme-core.mjs",
+    "theme.js",
+    "wheel-core.mjs",
+  ];
+
+  const defaultPage = pageHead(`page_open "Home" home "Tagline" / true`);
+  const defaultHead = defaultPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const defaultPreloads = [
+    ...defaultHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...defaultPreloads].sort(), expected);
+
+  const leversPage = pageHead(`page_open "Home" home "Tagline" / true`, {
+    SKY_LEVERS: "1",
+  });
+  const leversHead = leversPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const leversPreloads = [
+    ...leversHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...leversPreloads].sort(), expected);
+  assert.doesNotMatch(
+    leversHead,
+    /sky-levers\.mjs|sky-renderer\.mjs|sky-webgl\.mjs/,
+    "head never preloads lazy renderers or dev levers",
+  );
+});
+
+function envWithoutSiteHost(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env.SITE_HOST;
+  return env;
+}
+
+test("shell_head requires SITE_HOST even when BLOG_HOST is set", () => {
+  const result = spawnSync(
+    "bash",
+    [
+      "-c",
+      'source "$1"\nshell_head "Title" "Description" /about/ true',
+      "modules-test",
+      shellModule,
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: envWithoutSiteHost({
+        SITE_ROOT: root,
+        DIST: join(tmpdir(), "page-head-dist"),
+        IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+        BLOG_HOST: "https://legacy.example",
+      }),
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /error: SITE_HOST is required to address a page/);
+  assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});
+
+test("layouts/redirect.sh requires SITE_HOST even when BLOG_HOST is set", () => {
+  const result = spawnSync(
+    "bash",
+    [join(root, "layouts", "redirect.sh"), "/old/", "false", "/new/"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: envWithoutSiteHost({
+        SITE_ROOT: root,
+        BLOG_HOST: "https://legacy.example",
+      }),
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /error: SITE_HOST is required to address a page/);
+  assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});
+
+test("scripts/sitemap.sh requires SITE_HOST even when BLOG_HOST is set", () => {
+  const dist = mkdtempSync(join(tmpdir(), "sitemap-no-host-dist-"));
+  const metaDir = mkdtempSync(join(tmpdir(), "sitemap-no-host-meta-"));
+  const result = spawnSync("bash", [join(root, "scripts", "sitemap.sh")], {
+    cwd: root,
+    encoding: "utf8",
+    env: envWithoutSiteHost({
+      SITE_ROOT: root,
+      DIST: dist,
+      META_DIR: metaDir,
+      BLOG_HOST: "https://legacy.example",
+    }),
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(
+    result.stderr,
+    /error: SITE_HOST is required to write the sitemap/,
+  );
+  assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});
+
+function renderFilterBar(script, env = {}) {
+  return shellIn(tabsModule, `source "${lib}"\nsource "${routes}"\n${script}`, {
+    SITE_ROOT: root,
+    VOCABULARY_DIR: vocabularyDir,
+    DIST: join(tmpdir(), "filter-bar-dist"),
+    ...env,
+  });
+}
+
+test("filter_bar marks All current when active is empty or omitted", () => {
+  const expected =
+    '        <nav aria-label="Categories">\n' +
+    '          <ul class="filters">\n' +
+    '            <li><a href="/work/projects/" aria-current="page">All</a></li>\n' +
+    '            <li><a href="/work/games/">Games</a></li>\n' +
+    '            <li><a href="/work/sound/">Sound</a></li>\n' +
+    "          </ul>\n" +
+    "        </nav>\n";
+
+  assert.equal(
+    renderFilterBar(`filter_bar "Categories" work categories ""`),
+    expected,
+  );
+  assert.equal(
+    renderFilterBar(`filter_bar "Categories" work categories`),
+    expected,
+  );
+});
+
+test("filter_bar marks the matching item current when active is set", () => {
+  const html = renderFilterBar(
+    `filter_bar "Career sections" career career-sections skills`,
+  );
+  assert.equal(
+    html,
+    '        <nav aria-label="Career sections">\n' +
+      '          <ul class="filters">\n' +
+      '            <li><a href="/work/career/">All</a></li>\n' +
+      '            <li><a href="/work/career/experience/">Experience</a></li>\n' +
+      '            <li><a href="/work/career/skills/" aria-current="page">Skills</a></li>\n' +
+      "          </ul>\n" +
+      "        </nav>\n",
+  );
+});
+
+test("filter_bar escapes HTML metacharacters in aria-label and labels", () => {
+  const dir = mkdtempSync(join(tmpdir(), "filter-bar-escape-"));
+  writeFileSync(
+    join(dir, "categories"),
+    'games=Games & <span data-canary="1">Fun</span>\n',
+  );
+  writeFileSync(join(dir, "career-sections"), "experience=Experience\n");
+  const html = renderFilterBar(`filter_bar 'Cat & "More"' work categories ""`, {
+    VOCABULARY_DIR: dir,
+  });
+  assert.match(html, /<nav aria-label="Cat &amp; &quot;More&quot;">/);
+  assert.match(
+    html,
+    /<li><a href="\/work\/games\/">Games &amp; &lt;span data-canary=&quot;1&quot;&gt;Fun&lt;\/span&gt;<\/a><\/li>/,
+  );
+});
+
+test("filter_bar returns non-zero when route_address fails", () => {
+  assert.throws(() =>
+    renderFilterBar(`filter_bar "Unknown" nonsense categories ""`),
+  );
+  assert.throws(() =>
+    renderFilterBar(
+      `route_address() { [[ \${2:-} == sound ]] && return 1; printf '/work/%s/\\n' "\${2:-projects}"; }\nfilter_bar "Categories" work categories ""`,
+    ),
   );
 });

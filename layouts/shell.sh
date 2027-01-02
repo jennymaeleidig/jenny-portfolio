@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # The shared HTML shell. Sourced by the page layouts.
 
-asset_base=${ASSET_BASE:-/assets}
-stylesheet=${STYLESHEET:-$asset_base/site.css}
 # The boot script and assets/theme-core.mjs carry the same two values.
 theme_storage_key=theme
 theme_dark=dark
@@ -24,9 +22,9 @@ shell_head() {
   # The host the sitemap writes against, so a page's canonical URL and its
   # sitemap entry cannot disagree. A page with nowhere to point is a build
   # error, the same as a build with no host to write a sitemap for.
-  local site=${SITE_HOST:-${BLOG_HOST:-}}
+  local site=${SITE_HOST:-}
   if [[ -z $site ]]; then
-    echo "error: SITE_HOST or BLOG_HOST is required to address a page" >&2
+    echo "error: SITE_HOST is required to address a page" >&2
     exit 1
   fi
   site=${site%/}
@@ -60,22 +58,22 @@ shell_head() {
   else
     title="$raw_title, $site_name"
   fi
-  title=$(html_escape "$title")
+  _html_escape title "$title"
   local share_title
-  share_title=$(html_escape "$raw_title")
+  _html_escape share_title "$raw_title"
   # A page's description is one line of prose: the tagline, an opening
   # paragraph, or a project's blurb, handed over raw and escaped once here.
   local description
-  description=$(html_escape "$raw_description")
+  _html_escape description "$raw_description"
   local site_name_html
-  site_name_html=$(html_escape "$site_name")
+  _html_escape site_name_html "$site_name"
   # The share card is the poster's PNG pixels at the poster's pixel-grid size;
   # see scripts/post-build.sh. tests/assets.test.mjs reads the emitted PNG and
   # fails if these numbers drift from it.
   local share_width=720
   local share_height=450
   local share_alt="A pixelated cloud bank drifting across a blue sky."
-  local image="$site$asset_base/sky-poster.png"
+  local image="$site/assets/sky-poster.png"
   local canonical=""
 
   # The 404 answers a URL that has no page, so it claims no address of its own
@@ -114,7 +112,7 @@ EOF
 
   if [[ -n $canonical ]]; then
     local canonical_html
-    canonical_html=$(html_escape "$canonical")
+    _html_escape canonical_html "$canonical"
     printf '    <link rel="canonical" href="%s">\n' "$canonical_html"
     printf '    <meta property="og:url" content="%s">\n' "$canonical_html"
   else
@@ -132,10 +130,21 @@ EOF
     <meta name="twitter:description" content="$description">
     <meta name="twitter:image" content="$image">
     <meta name="twitter:image:alt" content="$share_alt">
-    <link rel="icon" href="$asset_base/favicon.png" type="image/png">
-    <link rel="preload" href="$asset_base/fonts/CommitMonoV143-VF.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="$asset_base/reset.css">
-    <link rel="stylesheet" href="$stylesheet">
+    <link rel="icon" href="/assets/favicon.png" type="image/png">
+    <link rel="preload" href="/assets/fonts/CommitMonoV143-VF.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/assets/reset.css">
+    <link rel="stylesheet" href="/assets/site.css">
+    <link rel="modulepreload" href="/assets/sky.js">
+    <link rel="modulepreload" href="/assets/theme.js">
+    <link rel="modulepreload" href="/assets/nav.js">
+    <link rel="modulepreload" href="/assets/sky-core.mjs">
+    <link rel="modulepreload" href="/assets/theme-core.mjs">
+    <link rel="modulepreload" href="/assets/wheel-core.mjs">
+    <link rel="modulepreload" href="/assets/sky-config.mjs">
+    <link rel="modulepreload" href="/assets/sky-field.mjs">
+    <link rel="modulepreload" href="/assets/sky-birds.mjs">
+    <link rel="modulepreload" href="/assets/sky-stars.mjs">
+    <link rel="modulepreload" href="/assets/sky-tone.mjs">
   </head>
   <body$(sky_levers_attr)>
 EOF
@@ -153,7 +162,7 @@ shell_sheet_open() {
   local section=${1:-}
   local site_name site_name_html
   site_name=$(identity_value SITE_NAME) || return 1
-  site_name_html=$(html_escape "$site_name")
+  _html_escape site_name_html "$site_name"
   local home_href work_href about_href now_href
   home_href=$(route_address home) || return 1
   work_href=$(route_address work) || return 1
@@ -176,16 +185,18 @@ EOF
 }
 
 shell_main_close() {
-  local email location location_html=''
+  local email email_html location location_escaped location_html=''
   email=$(identity_value EMAIL) || return 1
   location=$(identity_value LOCATION) || return 1
+  _html_escape email_html "$email"
   if [[ -n $location ]]; then
-    location_html="<span class=\"site-separator\" aria-hidden=\"true\">·</span><span class=\"site-location\">$(html_escape "$location")</span>"
+    _html_escape location_escaped "$location"
+    location_html="<span class=\"site-separator\" aria-hidden=\"true\">·</span><span class=\"site-location\">${location_escaped}</span>"
   fi
   printf '      </main>\n'
   # The footer pairs the email with the location, which stays plain text.
   cat <<EOF
-      <footer class="site-footer"><a href="mailto:$(html_escape "$email")">$(html_escape "$email")</a>${location_html}$(palette_strip)</footer>
+      <footer class="site-footer"><a href="mailto:${email_html}">${email_html}</a>${location_html}$(palette_strip)</footer>
       <div id="route-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>
 EOF
@@ -209,7 +220,7 @@ page_open() {
   shell_head "$title" "$description" "$route" "$indexable"
   cat <<EOF
     <div class="sky" aria-hidden="true">
-      <noscript><img class="sky-poster" src="$asset_base/sky-poster.svg" alt="" width="1440" height="900"></noscript>
+      <noscript><img class="sky-poster" src="/assets/sky-poster.svg" alt="" width="1440" height="900"></noscript>
       <canvas class="sky-canvas"></canvas>
     </div>
 EOF

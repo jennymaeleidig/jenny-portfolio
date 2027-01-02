@@ -1,3 +1,3 @@
 hmngwy/jenny v1.2.5
 commit 624251884886dc22b50b2f909c5cd2f957425a86
-Vendored from https://github.com/hmngwy/jenny (patched locally to validate tag tokens and remove eval in bin/jenny)
+Vendored from https://github.com/hmngwy/jenny (patched locally to validate tag tokens, remove eval from the tag-index filename loop in bin/jenny, propagate build/layout/hook errors with atomic output writes, fix .bloglock incremental skipping, and clean up mktemp paths via EXIT trap; bin/jenny still uses eval for STATIC_DIRS, which scripts/build.sh does not configure)

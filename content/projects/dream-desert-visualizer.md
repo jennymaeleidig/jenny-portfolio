@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: sound
-cover: /assets/projects/dream-desert-visualizer/cover.png
+cover: /assets/projects/dream-desert-visualizer/cover.webp
 tags:
   - p5.js
   - glsl shaders

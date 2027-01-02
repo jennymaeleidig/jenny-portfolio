@@ -1,5 +1,5 @@
 // The front page, About and Now: what a visitor meets
-import { test } from "node:test";
+import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -12,8 +12,6 @@ import {
   sharedSite,
   writeProject,
 } from "./support/site.mjs";
-
-const { output, htmlFiles } = await sharedSite();
 
 test("the front page lists the featured projects and leaves the others off", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-featured-"));
@@ -98,12 +96,61 @@ category: software`,
     "no card carries a closing rule of its own",
   );
   assert.match(cards[0], /href="\/projects\/featured-game\/"/);
-  assert.match(cards[0], /games/);
-  assert.match(cards[0], /2026/);
+  assert.match(cards[0], /<p class="meta">Games &middot; 2026<\/p>/);
   assert.match(cards[1], /href="\/projects\/featured-sound\/"/);
-  assert.match(cards[1], /sound/);
-  assert.match(cards[1], /2024/);
+  assert.match(cards[1], /<p class="meta">Sound &middot; 2024<\/p>/);
   assert.doesNotMatch(home, /quiet-web/);
+});
+
+test("featured cards resolve custom and HTML-escaped category labels from vocabulary", () => {
+  const content = mkdtempSync(join(tmpdir(), "portfolio-home-cat-"));
+  const vocab = mkdtempSync(join(tmpdir(), "portfolio-home-vocab-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-home-cat-dist-"));
+
+  writeFileSync(
+    join(vocab, "categories"),
+    'field-notes=Field Notes\nlab=R&D <Lab> "One"\n',
+  );
+  writeFileSync(join(vocab, "statuses"), "shipped=shipped\n");
+  writeFileSync(
+    join(vocab, "career-sections"),
+    "experience=Experience\nvolunteering=Volunteering\neducation=Education\nskills=Skills\n",
+  );
+
+  writeProject(
+    content,
+    "featured-custom",
+    `year: 2026
+status: shipped
+category: field-notes
+featured: true`,
+  );
+  writeProject(
+    content,
+    "featured-escaped",
+    `year: 2025
+status: shipped
+category: lab
+featured: true`,
+  );
+
+  build(dist, { CONTENT_DIR: content, VOCABULARY_DIR: vocab });
+
+  const home = readFileSync(join(dist, "index.html"), "utf8");
+  const cards = [...home.matchAll(/<li class="card">([\s\S]*?)<\/li>/g)].map(
+    ([, card]) => card,
+  );
+  assert.equal(cards.length, 2);
+  assert.match(cards[0], /<p class="meta">Field Notes &middot; 2026<\/p>/);
+  assert.match(
+    cards[1],
+    /<p class="meta">R&amp;D &lt;Lab&gt; &quot;One&quot; &middot; 2025<\/p>/,
+  );
+  assert.equal(
+    home.includes("<Lab>"),
+    false,
+    "front page must not contain unescaped HTML from category labels",
+  );
 });
 
 test("a featured project with an empty blurb renders its link and omits card-blurb", () => {
@@ -167,7 +214,7 @@ META_LINKS=()
   assert.equal(cards.length, 2, "both featured projects render as cards");
 
   assert.match(cards[0], /<a href="\/projects\/blurb-free\/">Blurb Free<\/a>/);
-  assert.match(cards[0], /<p class="meta">software &middot; 2026<\/p>/);
+  assert.match(cards[0], /<p class="meta">Software &middot; 2026<\/p>/);
   assert.doesNotMatch(
     cards[0],
     /<div class="card-blurb">/,
@@ -266,18 +313,27 @@ test("About renders its prose, a photo and the primary links", () => {
   }
 });
 
-test("the photo appears only on About", () => {
-  for (const file of htmlFiles) {
-    if (file === join(output, "about", "index.html")) {
-      continue;
+describe("built site", () => {
+  let output;
+  let htmlFiles;
+
+  before(async () => {
+    ({ output, htmlFiles } = await sharedSite());
+  });
+
+  test("the photo appears only on About", () => {
+    for (const file of htmlFiles) {
+      if (file === join(output, "about", "index.html")) {
+        continue;
+      }
+      const html = readFileSync(file, "utf8");
+      assert.doesNotMatch(
+        html,
+        /portrait/,
+        `${relative(root, file)} must not show the photo`,
+      );
     }
-    const html = readFileSync(file, "utf8");
-    assert.doesNotMatch(
-      html,
-      /portrait/,
-      `${relative(root, file)} must not show the photo`,
-    );
-  }
+  });
 });
 
 test("Now renders a visible update date and one row per section", () => {

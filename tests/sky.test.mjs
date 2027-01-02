@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -21,6 +22,7 @@ import {
   lerpRamp,
   rampAt,
   rampIndex,
+  rebuildSceneBirds,
   renderFrame,
   sampleEvolve,
   sampleField,
@@ -30,12 +32,31 @@ import {
   transitionMix,
   updateStarGains,
 } from "../assets/sky-core.mjs";
-import { build as buildField } from "../assets/sky-field.mjs";
-import { build as buildBirdLayer } from "../assets/sky-birds.mjs";
+import {
+  EVOLVE_DRIFT_X,
+  SKY_BIAS_SCALE,
+  WARP_CELLS_MAX,
+  WARP_ROW_FREQUENCY,
+  WARP_SPEED_MAX,
+  build as buildField,
+  wrap,
+} from "../assets/sky-field.mjs";
+import {
+  birdKinematics,
+  build as buildBirdLayer,
+} from "../assets/sky-birds.mjs";
 import { defaultsText } from "../assets/sky-levers.mjs";
 import { build as buildStar } from "../assets/sky-stars.mjs";
 import { createCpuRenderer } from "../assets/sky-renderer.mjs";
-import { TURN_MS } from "../assets/wheel-core.mjs";
+import {
+  clamp01 as skyClamp01,
+  smoothstep as skySmoothstep,
+} from "../assets/sky-tone.mjs";
+import {
+  TURN_MS,
+  clamp01 as wheelClamp01,
+  smoothstep as wheelSmoothstep,
+} from "../assets/wheel-core.mjs";
 
 function rawToneIndex(value, bandThresholds, dither, bayer) {
   let q = 0;
@@ -227,6 +248,127 @@ test("sampling the stored field wraps at the period", () => {
     sampleField(field, -1, 4),
     sampleField(field, field.width - 1, 4),
   );
+});
+
+test("buildField matches direct fbm evaluation bit-for-bit", () => {
+  const cases = [
+    {
+      name: "small grid without margin",
+      cols: 24,
+      rows: 12,
+      cellPx: 2,
+      scale: 150,
+      seed: 12,
+      margin: 0,
+    },
+    {
+      name: "margin with negative vy and default config",
+      cols: 60,
+      rows: 40,
+      cellPx: 2,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 35,
+    },
+    {
+      name: "tiny scale forcing multi-row lattice jumps",
+      cols: 32,
+      rows: 20,
+      cellPx: 4,
+      scale: 3,
+      evolveScale: 5,
+      seed: 97,
+      margin: 10,
+    },
+    {
+      name: "larger rectangular grid with alternate seed",
+      cols: 120,
+      rows: 80,
+      cellPx: 2,
+      scale: 210,
+      evolveScale: 380,
+      seed: 421,
+      margin: 18,
+    },
+    {
+      name: "baked originY and extraRows without margin",
+      cols: 48,
+      rows: 32,
+      cellPx: 2.5,
+      scale: SKY_DEFAULTS.scale,
+      evolveScale: SKY_DEFAULTS.evolveScale,
+      seed: SKY_DEFAULTS.seed,
+      margin: 0,
+      originY: -88,
+      extraRows: 1,
+    },
+  ];
+
+  for (const spec of cases) {
+    const field = buildField(spec);
+    const {
+      width,
+      height,
+      rows,
+      margin,
+      originY,
+      periodX,
+      evolvePeriod,
+      evolvePeriodY,
+      cellPx,
+      scale,
+      seed,
+    } = field;
+
+    const stepX = periodX / width;
+    const stepY = cellPx / scale;
+    const expectedData = new Float32Array(width * height);
+    for (let y = 0; y < height; y += 1) {
+      const row = y * width;
+      const vy = (y + originY - margin) * stepY;
+      for (let x = 0; x < width; x += 1) {
+        expectedData[row + x] = fbm(x * stepX, vy, seed, periodX);
+      }
+    }
+
+    assert.deepEqual(
+      new Uint32Array(field.data.buffer),
+      new Uint32Array(expectedData.buffer),
+      `${spec.name}: data buffer must be bit-identical to direct fbm`,
+    );
+
+    const evolveStepX = evolvePeriod / width;
+    const evolveStepY = evolvePeriodY / rows;
+    const expectedEvolve = new Float32Array(width * rows);
+    let expectedMean = 0;
+    for (let y = 0; y < rows; y += 1) {
+      const row = y * width;
+      const vy = y * evolveStepY;
+      for (let x = 0; x < width; x += 1) {
+        const value = fbm(
+          x * evolveStepX,
+          vy,
+          seed + 7919,
+          evolvePeriod,
+          2,
+          evolvePeriodY,
+        );
+        expectedEvolve[row + x] = value;
+        expectedMean += value;
+      }
+    }
+    expectedMean /= width * rows;
+    for (let i = 0; i < expectedEvolve.length; i += 1) {
+      expectedEvolve[i] -= expectedMean;
+    }
+
+    assert.deepEqual(
+      new Uint32Array(field.evolve.buffer),
+      new Uint32Array(expectedEvolve.buffer),
+      `${spec.name}: evolve buffer must be bit-identical to direct fbm`,
+    );
+  }
 });
 
 test("the quantiser only ever emits indices into the ramp", () => {
@@ -709,6 +851,86 @@ test("the CPU renderer paints a sky scene onto the surface it owns", () => {
   assert.notEqual(renderer.surface.pixels, painted, "a new grid reallocates");
   assert.equal(renderer.surface.cols, 10);
   assert.equal(renderer.surface.rows, 8);
+});
+
+test("the CPU renderer presents through a 2D canvas context and reallocates only on resize", () => {
+  const created = [];
+  const presented = [];
+  const context = {
+    createImageData(width, height) {
+      const image = {
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      };
+      created.push(image);
+      return image;
+    },
+    putImageData(image, dx, dy) {
+      presented.push({ image, dx, dy });
+    },
+  };
+
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 34 };
+  const scene = createScene({ config, cols: 16, rows: 10, cellPx: 2 });
+  const renderer = createCpuRenderer({ config, scene, context });
+  const initialSurface = renderer.surface;
+
+  assert.equal(created.length, 1, "initial setScene allocates one ImageData");
+  assert.equal(created[0].width, 16);
+  assert.equal(created[0].height, 10);
+  assert.equal(initialSurface.pixels, created[0].data);
+  assert.equal(initialSurface.readFrame(), created[0].data);
+
+  const state = { time: 1.5, offset: 3, offsetY: scene.offsetY, mix: 0.25 };
+  renderer.render(state);
+  assert.equal(presented.length, 1);
+  assert.equal(presented[0].image, created[0]);
+  assert.equal(presented[0].dx, 0);
+  assert.equal(presented[0].dy, 0);
+  assert.deepEqual(
+    [...created[0].data],
+    [
+      ...renderFrame({
+        field: scene.field,
+        config,
+        starLayer: scene.starLayer,
+        birdLayer: scene.birdLayer,
+        ...state,
+      }),
+    ],
+    "putImageData receives the rendered frame bytes",
+  );
+
+  renderer.render({ ...state, mix: 0.75 });
+  assert.equal(created.length, 1, "rendering again reuses the ImageData");
+  assert.equal(renderer.surface, initialSurface);
+  assert.equal(presented.length, 2);
+  assert.equal(presented[1].image, created[0]);
+
+  const sameGridScene = createScene({
+    config: { ...config, seed: 99 },
+    cols: 16,
+    rows: 10,
+    cellPx: 2,
+  });
+  renderer.setScene(sameGridScene);
+  assert.equal(created.length, 1, "same-grid setScene reuses the surface");
+  assert.equal(renderer.surface, initialSurface);
+
+  const resizedScene = createScene({ config, cols: 12, rows: 8, cellPx: 2 });
+  renderer.setScene(resizedScene);
+  assert.equal(created.length, 2, "grid resize allocates a new ImageData");
+  assert.equal(created[1].width, 12);
+  assert.equal(created[1].height, 8);
+  assert.notEqual(renderer.surface, initialSurface);
+  assert.equal(renderer.surface.pixels, created[1].data);
+
+  renderer.render({ time: 0, offset: 0, mix: 0 });
+  assert.equal(presented.length, 3);
+  assert.equal(presented[2].image, created[1]);
+  assert.equal(presented[2].dx, 0);
+  assert.equal(presented[2].dy, 0);
 });
 
 const starConfig = {
@@ -1278,6 +1500,128 @@ function inkBlocks(pixels, cols, rows) {
   return found;
 }
 
+test("birdKinematics computes drift wrapping, flap easing, inversion, quantisation, lift, snapping and droop", () => {
+  const baseBird = {
+    wing: 10,
+    speed: 25,
+    row: 40,
+    phase: 0,
+    flapVariance: 1,
+    span: 160,
+    offset: 12.25,
+  };
+  const baseLayer = {
+    flap: 60, // 1 Hz
+    flapEase: 1,
+    invert: 0,
+    flapSteps: 4,
+    lift: 20,
+    droopMax: 0.1,
+    droopMin: 0.9,
+  };
+  const cols = 100;
+
+  // Drift and wrapping at span (time = 0 vs time = span / speed).
+  const atStart = birdKinematics(baseBird, baseLayer, cols, 0, false);
+  assert.equal(atStart.x, cols + 2 * baseBird.wing - 12.25);
+  assert.equal(atStart.stepIndex, 2); // sin(0) = 0 -> flap = 0.5 -> step 2/4
+  assert.equal(atStart.y, 40 - (20 / 100) * 10 * 0.5);
+  assert.equal(atStart.droop, 0.1 + (0.9 - 0.1) * 0.5);
+
+  const afterWrap = birdKinematics(
+    baseBird,
+    baseLayer,
+    cols,
+    baseBird.span / baseBird.speed,
+    false,
+  );
+  assert.ok(
+    Math.abs(afterWrap.x - atStart.x) < 1e-12,
+    "drift wraps cleanly after one full span",
+  );
+
+  // Beat phase peak (t = 0.25 at 1 Hz -> sin(pi/2) = 1) and trough (t = 0.75 -> sin(3pi/2) = -1).
+  const peak = birdKinematics(baseBird, baseLayer, cols, 0.25, false);
+  assert.equal(peak.stepIndex, 4);
+  assert.equal(peak.y, 40 - (20 / 100) * 10 * 1);
+  assert.equal(peak.droop, 0.9);
+
+  const trough = birdKinematics(baseBird, baseLayer, cols, 0.75, false);
+  assert.equal(trough.stepIndex, 0);
+  assert.equal(trough.y, 40);
+  assert.equal(trough.droop, 0.1);
+
+  // Flap easing bends intermediate values before quantisation.
+  const eased = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapEase: 2 },
+    cols,
+    0,
+    false,
+  );
+  // sin(0) -> 0.5, 0.5^2 = 0.25 -> stepIndex = round(0.25 * 4) = 1
+  assert.equal(eased.stepIndex, 1);
+  assert.equal(eased.y, 40 - (20 / 100) * 10 * 0.25);
+  assert.equal(eased.droop, 0.1 + (0.9 - 0.1) * 0.25);
+
+  // Inversion flips the eased flap around 1 before quantisation.
+  const inverted = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapEase: 2, invert: 1 },
+    cols,
+    0,
+    false,
+  );
+  // 1 - 0.25 = 0.75 -> stepIndex = 3
+  assert.equal(inverted.stepIndex, 3);
+  assert.equal(inverted.y, 40 - (20 / 100) * 10 * 0.75);
+  assert.equal(inverted.droop, 0.1 + (0.9 - 0.1) * 0.75);
+
+  // Non-positive flap rate clamps via flapHz to 0 Hz, holding phase constant.
+  const frozen = birdKinematics(
+    { ...baseBird, phase: 0.25 },
+    { ...baseLayer, flap: -30 },
+    cols,
+    10,
+    false,
+  );
+  assert.equal(frozen.stepIndex, 4);
+
+  // Step quantisation clamps steps to at least 1.
+  const oneStep = birdKinematics(
+    baseBird,
+    { ...baseLayer, flapSteps: 0 },
+    cols,
+    0,
+    false,
+  );
+  assert.equal(oneStep.stepIndex, 1);
+  assert.equal(oneStep.droop, 0.9);
+
+  // Whole-block snapping rounds x and y when enabled and leaves fractions when off.
+  const unsnapped = birdKinematics(
+    { ...baseBird, offset: 12.6, wing: 7.5 },
+    { ...baseLayer, lift: 10 },
+    cols,
+    0,
+    false,
+  );
+  assert.ok(!Number.isInteger(unsnapped.x), "unsnapped x keeps its fraction");
+  assert.ok(!Number.isInteger(unsnapped.y), "unsnapped y keeps its fraction");
+
+  const snapped = birdKinematics(
+    { ...baseBird, offset: 12.6, wing: 7.5 },
+    { ...baseLayer, lift: 10 },
+    cols,
+    0,
+    true,
+  );
+  assert.equal(snapped.x, Math.round(unsnapped.x));
+  assert.equal(snapped.y, Math.round(unsnapped.y));
+  assert.equal(snapped.stepIndex, unsnapped.stepIndex);
+  assert.equal(snapped.droop, unsnapped.droop);
+});
+
 test("the bird layer is deterministic for a seed", () => {
   const times = [0, 0.7, 2.3, 5.1];
   const frames = (config) => times.map((time) => birdInk(config, time));
@@ -1545,29 +1889,56 @@ test("a bird-only rebuild swaps the bird layer and leaves the rest of the scene"
     rows: birdLayout.rows,
     cellPx: birdLayout.cellPx,
   });
-  const { field, starLayer, birdLayer } = scene;
+  const renderer = createCpuRenderer({ config: birdConfig, scene });
+  const surfaceBefore = renderer.surface;
+
   const more = { ...birdConfig, l1Count: birdConfig.l1Count + 1 };
-  const rebuilt = createBirdLayer({
-    cols: birdLayout.cols,
-    rows: birdLayout.rows,
-    cellPx: birdLayout.cellPx,
+  const nextScene = rebuildSceneBirds(scene, {
     config: more,
+    cellPx: birdLayout.cellPx,
   });
+  const surfaceAfter = renderer.setScene(nextScene);
+
+  assert.notEqual(
+    nextScene.birdLayer,
+    scene.birdLayer,
+    "the bird layer is replaced",
+  );
+  assert.equal(
+    nextScene.field,
+    scene.field,
+    "the noise field keeps its identity",
+  );
+  assert.equal(
+    nextScene.starLayer,
+    scene.starLayer,
+    "the star layer keeps its identity",
+  );
+  assert.equal(nextScene.offsetY, scene.offsetY, "the lift keeps its identity");
+  assert.equal(
+    surfaceAfter,
+    surfaceBefore,
+    "the renderer surface keeps its identity",
+  );
+  assert.equal(renderer.surface, surfaceBefore);
 
   let swapped = false;
   for (const time of [0, 0.5, 1, 2, 4, 8]) {
-    const before = renderFrame({ field, config: birdConfig, time, birdLayer });
+    const before = renderFrame({
+      field: scene.field,
+      config: birdConfig,
+      time,
+      birdLayer: scene.birdLayer,
+    });
     const after = renderFrame({
-      field,
+      field: nextScene.field,
       config: more,
       time,
-      birdLayer: rebuilt,
+      birdLayer: nextScene.birdLayer,
     });
     if (before.some((value, i) => value !== after[i])) swapped = true;
   }
   assert.ok(swapped, "the rebuilt bird layer paints differently");
-  assert.equal(field, scene.field, "the noise field keeps its identity");
-  assert.equal(starLayer, scene.starLayer, "the star layer keeps its identity");
 });
 
 test("copy values renders every shipped key, the bird layer's included", () => {
@@ -1584,6 +1955,40 @@ test("copy values renders every shipped key, the bird layer's included", () => {
   assert.match(text, /^ {2}mode: "frame",$/m);
 });
 
+test("wrap maps positive and negative inputs into [0, period)", () => {
+  assert.equal(wrap(0, 10), 0);
+  assert.equal(wrap(3, 10), 3);
+  assert.equal(wrap(10, 10), 0);
+  assert.equal(wrap(23, 10), 3);
+  assert.equal(wrap(-1, 10), 9);
+  assert.equal(wrap(-10, 10), 0);
+  assert.ok(Object.is(wrap(-10, 10), 0), "negative multiple wraps to +0");
+  assert.equal(wrap(-23, 10), 7);
+  assert.ok(Math.abs(wrap(-0.25, 4) - 3.75) < 1e-12);
+  assert.ok(Math.abs(wrap(5.5, 4) - 1.5) < 1e-12);
+});
+
+test("sky-field exports the shared drift, warp, and sky bias constants", () => {
+  assert.equal(EVOLVE_DRIFT_X, 42);
+  assert.equal(SKY_BIAS_SCALE, 0.7);
+  assert.equal(WARP_CELLS_MAX, 14);
+  assert.equal(WARP_SPEED_MAX, 0.8);
+  assert.equal(WARP_ROW_FREQUENCY, 0.055);
+});
+
+test("sky-tone re-exports clamp01 and smoothstep from wheel-core", () => {
+  assert.equal(skyClamp01, wheelClamp01);
+  assert.equal(skySmoothstep, wheelSmoothstep);
+  assert.equal(smoothstep, wheelSmoothstep);
+
+  for (const input of [-2, -0.01, 0, 0.25, 0.5, 0.75, 1, 1.5]) {
+    assert.equal(skyClamp01(input), wheelClamp01(input));
+    assert.equal(skySmoothstep(input), wheelSmoothstep(input));
+  }
+  assert.ok(Number.isNaN(skyClamp01(Number.NaN)));
+  assert.ok(Number.isNaN(skySmoothstep(Number.NaN)));
+});
+
 test("copy values pins the shipped seeds, not the live visit", () => {
   const text = defaultsText(
     Object.freeze({ ...SKY_DEFAULTS, seed: 987654, birdSeed: 123456 }),
@@ -1592,6 +1997,193 @@ test("copy values pins the shipped seeds, not the live visit", () => {
   assert.match(text, /^ {2}seed: 12,$/m);
   assert.match(text, /^ {2}birdSeed: 19,$/m);
   assert.doesNotMatch(text, /987654|123456/, "the live seeds do not leak");
+});
+
+function frameSha256(pixels) {
+  return createHash("sha256").update(pixels).digest("hex");
+}
+
+test("renderFrame and createCpuRenderer match canonical snapshots across light, dark, and mixed frames", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19 };
+  const baseScene = createScene({ config, cols: 96, rows: 54, cellPx: 2 });
+  const cases = [
+    {
+      name: "light",
+      state: {
+        time: 2.5,
+        offset: 7.3,
+        offsetY: baseScene.offsetY,
+        dark: false,
+      },
+      hash: "7d9eef6c82c3fa35d715c05c3cb2c7d2d46ac2e3fdef2f2e07344b3547fb859e",
+    },
+    {
+      name: "dark",
+      state: { time: 2.5, offset: 7.3, offsetY: baseScene.offsetY, dark: true },
+      hash: "0d4de27245d2abfe092f0da435ca363f27f61959b1f4d0eb1d34ef9220f37b50",
+    },
+    {
+      name: "mix",
+      state: {
+        time: 4.2,
+        offset: -13.7,
+        offsetY: baseScene.offsetY + 0.35,
+        mix: 0.45,
+      },
+      hash: "a99f2e3f306de732fb3fe65a0004799e0085696161f0cef60dbf0326b9992f9c",
+    },
+  ];
+
+  for (const { name, state, hash: expectedHash } of cases) {
+    const directScene = createScene({ config, cols: 96, rows: 54, cellPx: 2 });
+    const directPixels = renderFrame({
+      field: directScene.field,
+      config,
+      starLayer: directScene.starLayer,
+      birdLayer: directScene.birdLayer,
+      ...state,
+    });
+    assert.equal(
+      frameSha256(directPixels),
+      expectedHash,
+      `renderFrame ${name} snapshot must remain bit-identical`,
+    );
+
+    const rendererScene = createScene({
+      config,
+      cols: 96,
+      rows: 54,
+      cellPx: 2,
+    });
+    const renderer = createCpuRenderer({ config, scene: rendererScene });
+    const rendered = renderer.render(state).pixels;
+    assert.equal(
+      frameSha256(rendered),
+      expectedHash,
+      `createCpuRenderer ${name} snapshot must remain bit-identical`,
+    );
+    assert.deepEqual([...rendered], [...directPixels]);
+  }
+});
+
+test("sparse star layers handle zero density and match dense owner buffers", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19, starDensity: 0 };
+  const scene = createScene({ config, cols: 64, rows: 36, cellPx: 2 });
+
+  assert.equal(scene.starLayer.occupiedIndex.length, 0);
+  assert.equal(scene.starLayer.occupiedBayer.length, 0);
+
+  const pixels = renderFrame({
+    field: scene.field,
+    config,
+    starLayer: scene.starLayer,
+    birdLayer: scene.birdLayer,
+    time: 3.1,
+    offset: -4.2,
+    offsetY: scene.offsetY,
+    dark: true,
+  });
+  assert.equal(
+    frameSha256(pixels),
+    "378bb7697b75ad8aa390bd5e76edccd365d3f677a037f670bcd714937fe8e34e",
+  );
+
+  const denseLayer = createStarLayer(starLayout);
+  const expectedIndices = [];
+  for (let i = 0; i < denseLayer.owner.length; i += 1) {
+    if (denseLayer.owner[i] >= 0) expectedIndices.push(i);
+  }
+  assert.deepEqual([...denseLayer.occupiedIndex], expectedIndices);
+  for (let i = 0; i < denseLayer.occupiedIndex.length; i += 1) {
+    const index = denseLayer.occupiedIndex[i];
+    const x = index % starLayout.cols;
+    const y = Math.floor(index / starLayout.cols);
+    assert.equal(
+      denseLayer.occupiedBayer[i],
+      BAYER4[(y & 3) * 4 + (x & 3)],
+      `occupiedBayer[${i}] matches BAYER4 at (${x}, ${y})`,
+    );
+  }
+});
+
+test("paintField handles disabled evolution, missing bands, and negative offsets", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19, evolve: 0 };
+  const scene = createScene({ config, cols: 64, rows: 36, cellPx: 2 });
+
+  const pixels = renderFrame({
+    field: scene.field,
+    config,
+    time: 5.5,
+    offset: -21.4,
+    offsetY: scene.offsetY + 0.6,
+    dark: false,
+  });
+  assert.equal(
+    frameSha256(pixels),
+    "c68f765d8382289d1f9d1a27256c592b6d3e9485e8aad834b8bb1a02b5696586",
+  );
+
+  const bands = new Uint8Array(scene.field.cols * scene.field.rows);
+  const flatPixels = renderFrame({
+    field: scene.field,
+    bands,
+    config,
+    time: 5.5,
+    offset: -21.4,
+    offsetY: scene.offsetY,
+    dark: false,
+  });
+  for (let i = 0; i < bands.length; i += 1) {
+    const colour = RAMP[rampIndex(bands[i], config.tones)];
+    assert.equal(flatPixels[i * 4], colour[0]);
+    assert.equal(flatPixels[i * 4 + 1], colour[1]);
+    assert.equal(flatPixels[i * 4 + 2], colour[2]);
+  }
+});
+
+test("createCpuRenderer matches canonical snapshots across viewport resizes", () => {
+  const config = { ...SKY_DEFAULTS, seed: 12, birdSeed: 19 };
+  const smallScene = createScene({ config, cols: 48, rows: 27, cellPx: 2 });
+  const renderer = createCpuRenderer({ config, scene: smallScene });
+  const firstSurface = renderer.surface;
+
+  const firstPixels = renderer.render({
+    time: 1.2,
+    offset: 3.4,
+    dark: true,
+  }).pixels;
+  assert.equal(
+    frameSha256(firstPixels),
+    "bcb779d19ca68052a747d0fd1e559b58d3c75df10e6ed864cfcd2882b670d704",
+  );
+
+  const sameSizeScene = createScene({ config, cols: 48, rows: 27, cellPx: 2 });
+  renderer.setScene(sameSizeScene);
+  assert.equal(
+    renderer.surface,
+    firstSurface,
+    "same grid dimensions reuse the surface",
+  );
+
+  const largeScene = createScene({ config, cols: 80, rows: 45, cellPx: 2 });
+  renderer.setScene(largeScene);
+  assert.notEqual(
+    renderer.surface,
+    firstSurface,
+    "resized grid reallocates the surface",
+  );
+  assert.equal(renderer.surface.cols, 80);
+  assert.equal(renderer.surface.rows, 45);
+
+  const resizedPixels = renderer.render({
+    time: 1.2,
+    offset: 3.4,
+    mix: 0.5,
+  }).pixels;
+  assert.equal(
+    frameSha256(resizedPixels),
+    "d8228c19a63e47f76a5ec8a000518cb17e6193f049750f86933cf6eacab778a1",
+  );
 });
 
 test("createScene with pannable: false allocates exact rows and matches pannable: true pixel-for-pixel", () => {

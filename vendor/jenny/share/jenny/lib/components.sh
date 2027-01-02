@@ -7,28 +7,93 @@ render () {
   local title=$3
   local slug=$4
   local tags=$5
-  # Copy source file to a temp file
-  cp "$file" $SOURCE_TEMP_FILE
+  local post_date=$6
+  local post_date_rfc822=$7
 
-  # Delete the tagline from the temp file
-  $SED -i '/^tags\: .*/d' $SOURCE_TEMP_FILE
+  if [[ -z $post_date ]]; then
+    post_date=$(get_post_date "$file") || return $?
+  fi
+  if [[ -z $post_date_rfc822 ]]; then
+    post_date_rfc822=$(get_post_date_rfc822 "$file") || return $?
+  fi
+
+  # Copy source file to temp file while stripping tags: lines
+  local line status
+  {
+    while IFS= read -r line || [[ -n $line ]]; do
+      [[ $line == "tags: "* ]] && continue
+      printf '%s\n' "$line"
+    done < "$file"
+  } > "$SOURCE_TEMP_FILE"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "$T Error: failed to copy and strip tags from $file" >&2
+    return "$status"
+  fi
 
   # Run markdown interpreter
-  eval "$MARKDOWN_COMMAND $SOURCE_TEMP_FILE > $RENDER_TEMP_FILE"
+  eval "$MARKDOWN_COMMAND \"\$SOURCE_TEMP_FILE\" > \"\$RENDER_TEMP_FILE\""
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "$T Error: markdown command failed for $file (exit $status)" >&2
+    return "$status"
+  fi
 
-  # Delete the tag
-  $SED -i 's/<h1.*>.*<\/h1>//' $RENDER_TEMP_FILE
+  # Read rendered HTML while deleting <h1.*>.*</h1>
+  local post_contents=""
+  local has_content=0
+  local prefix suffix tmp_out
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == *"<h1"*">"*"</h1>"* ]]; then
+      prefix=${line%%"<h1"*}
+      suffix=${line##*"</h1>"}
+      line="${prefix}${suffix}"
+    fi
+    if (( has_content )); then
+      post_contents+=$'\n'"$line"
+    else
+      post_contents=$line
+      has_content=1
+    fi
+  done < "$RENDER_TEMP_FILE"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "$T Error: failed to read rendered HTML for $file" >&2
+    return "$status"
+  fi
+  while [[ $post_contents == *$'\n' ]]; do
+    post_contents=${post_contents%$'\n'}
+  done
+
+  tmp_out=$(mktemp) || {
+    echo "$T Error: failed to create temp file for $destination" >&2
+    return 1
+  }
 
   # Push variables to template file
   POST_TITLE=$title \
     POST_URL="/post/$slug.html" \
-    POST_DATE=$(get_post_date "$file") \
-    POST_DATE_RFC822=$(get_post_date_rfc822 "$file") \
-    POST_CONTENTS=$(cat $RENDER_TEMP_FILE) \
+    POST_DATE=$post_date \
+    POST_DATE_RFC822=$post_date_rfc822 \
+    POST_CONTENTS=$post_contents \
     BLOG_HOST=$BLOG_HOST \
     BLOG_TITLE=$BLOG_TITLE \
     TAGS=$tags \
-    $LAYOUT_DIR/post.sh > $destination
+    "$LAYOUT_DIR/post.sh" > "$tmp_out"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    rm -f "$tmp_out"
+    echo "$T Error: $LAYOUT_DIR/post.sh failed for $file (exit $status)" >&2
+    return "$status"
+  fi
+
+  mv "$tmp_out" "$destination"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    rm -f "$tmp_out"
+    echo "$T Error: failed to move rendered post to $destination" >&2
+    return "$status"
+  fi
 }
 
 # Inserts each article into an index or pagination page
@@ -40,9 +105,15 @@ index_insert () {
   local total_page_count=$5
   local post_index=$6
   local page=$7
+  local post_date=$8
+  local post_date_rfc822=$9
 
-  local post_date=$(get_post_date "$file")
-  local post_date_rfc822=$(get_post_date_rfc822 "$file")
+  if [[ -z $post_date ]]; then
+    post_date=$(get_post_date "$file") || return $?
+  fi
+  if [[ -z $post_date_rfc822 ]]; then
+    post_date_rfc822=$(get_post_date_rfc822 "$file") || return $?
+  fi
   local is_page_new=$(( $post_index % $POSTS_PER_PAGE ))
   local url_prefix=""
   local root="./.."
@@ -53,8 +124,12 @@ index_insert () {
     root="."
   fi
 
+  local dq='"'
+  local esc_dq='\"'
+  local escaped_title=${title//$dq/$esc_dq}
+
   # Create the export line for the index.sh template
-  IndexList+=("POST_URL=\"$url_prefix/post/$slug.html\" POST_TITLE=\"$(echo $title | sed 's#\"#\\\"#')\" POST_DATE=\"$post_date\" POST_DATE_RFC822=\"$post_date_rfc822\" TAGNAME=\"$_TAGNAME\"")
+  IndexList+=("POST_URL=\"$url_prefix/post/$slug.html\" POST_TITLE=\"$escaped_title\" POST_DATE=\"$post_date\" POST_DATE_RFC822=\"$post_date_rfc822\" TAGNAME=\"$_TAGNAME\"")
 
   # Create page when we have enough for a page
   # Or when we don't have any more
@@ -76,28 +151,71 @@ index_insert () {
           IndexList="${append[idx]}✂︎$IndexList"
         done
       fi
+      local tmp_out status
+      tmp_out=$(mktemp) || {
+        echo "$T Error: failed to create temp file for $_DIST/index.html" >&2
+        return 1
+      }
       LIST="$IndexList" \
 	URL_PREFIX="." \
         PAGE_OLD=$PAGE_OLD \
         TAGNAME=$_TAGNAME \
         BLOG_HOST=$BLOG_HOST \
         BLOG_TITLE=$BLOG_TITLE \
-        $LAYOUT_DIR/index.sh > "$_DIST/index.html"
+        "$LAYOUT_DIR/index.sh" > "$tmp_out"
+      status=$?
+      if [ "$status" -ne 0 ]; then
+        rm -f "$tmp_out"
+        echo "$T Error: $LAYOUT_DIR/index.sh failed for $_DIST/index.html (exit $status)" >&2
+        return "$status"
+      fi
+      mv "$tmp_out" "$_DIST/index.html"
+      status=$?
+      if [ "$status" -ne 0 ]; then
+        rm -f "$tmp_out"
+        echo "$T Error: failed to move index to $_DIST/index.html" >&2
+        return "$status"
+      fi
 
       echo "$T ⌁ Generating RSS feed"
 
+      tmp_out=$(mktemp) || {
+        echo "$T Error: failed to create temp file for $_DIST/feed.xml" >&2
+        return 1
+      }
       LIST="$IndexList" \
         PAGE_OLD=$PAGE_OLD \
         TAGNAME=$_TAGNAME \
         BLOG_HOST=$BLOG_HOST \
         BLOG_TITLE=$BLOG_TITLE \
-        $LAYOUT_DIR/rss2.sh > "$_DIST/feed.xml"
+        "$LAYOUT_DIR/rss2.sh" > "$tmp_out"
+      status=$?
+      if [ "$status" -ne 0 ]; then
+        rm -f "$tmp_out"
+        echo "$T Error: $LAYOUT_DIR/rss2.sh failed for $_DIST/feed.xml (exit $status)" >&2
+        return "$status"
+      fi
+      mv "$tmp_out" "$_DIST/feed.xml"
+      status=$?
+      if [ "$status" -ne 0 ]; then
+        rm -f "$tmp_out"
+        echo "$T Error: failed to move RSS feed to $_DIST/feed.xml" >&2
+        return "$status"
+      fi
 
     else
       # This is the generation for paged indexes, i.e. page/*
       IndexList=$(join_by '✂︎' "${IndexList[@]}")
       LastList=$IndexList # this is used in later loop iterations
-      mkdir -p $_DIST/page
+      mkdir -p "$_DIST/page" || {
+        echo "$T Error: failed to create $_DIST/page" >&2
+        return 1
+      }
+      local tmp_out status
+      tmp_out=$(mktemp) || {
+        echo "$T Error: failed to create temp file for $_DIST/page/${page}.html" >&2
+        return 1
+      }
       LIST="$IndexList" \
 	URL_PREFIX=".." \
         PAGE_NUM=$page \
@@ -106,7 +224,20 @@ index_insert () {
         TAGNAME=$_TAGNAME \
         BLOG_HOST=$BLOG_HOST \
         BLOG_TITLE=$BLOG_TITLE \
-        $LAYOUT_DIR/index.sh > "$_DIST/page/${page}.html"
+        "$LAYOUT_DIR/index.sh" > "$tmp_out"
+      status=$?
+      if [ "$status" -ne 0 ]; then
+        rm -f "$tmp_out"
+        echo "$T Error: $LAYOUT_DIR/index.sh failed for $_DIST/page/${page}.html (exit $status)" >&2
+        return "$status"
+      fi
+      mv "$tmp_out" "$_DIST/page/${page}.html"
+      status=$?
+      if [ "$status" -ne 0 ]; then
+        rm -f "$tmp_out"
+        echo "$T Error: failed to move paged index to $_DIST/page/${page}.html" >&2
+        return "$status"
+      fi
     fi
 
     # Reset array for a new page

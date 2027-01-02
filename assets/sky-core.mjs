@@ -31,10 +31,9 @@ import { build as buildStar } from "./sky-stars.mjs";
 import { clamp01, rampAt, rampIndex, thresholds } from "./sky-tone.mjs";
 
 export { SKY_DEFAULTS } from "./sky-config.mjs";
-export { BIRD_INK, birdLayer, createBirdLayer } from "./sky-birds.mjs";
+export { BIRD_INK, createBirdLayer } from "./sky-birds.mjs";
 export {
   STAR_DIM,
-  STAR_THRESHOLDS,
   STAR_TINTS,
   createStarLayer,
   updateStarGains,
@@ -45,7 +44,6 @@ export {
   DARK_RAMP,
   RAMP,
   TRANSITION_MS,
-  lerpColour,
   lerpRamp,
   rampAt,
   rampIndex,
@@ -54,13 +52,7 @@ export {
   toneIndex,
   transitionMix,
 } from "./sky-tone.mjs";
-export {
-  fbm,
-  hash,
-  sampleEvolve,
-  sampleField,
-  valueNoise,
-} from "./sky-field.mjs";
+export { fbm, hash, sampleEvolve, sampleField } from "./sky-field.mjs";
 
 /** How far the sky may be slid up or down, in CSS px, either way. */
 export const OFFSET_Y_LIMIT = 400;
@@ -117,6 +109,19 @@ export function createScene({
     starLayer: buildStar({ cols, rows, cellPx, config }),
     birdLayer: buildBirdLayer({ cols, rows, cellPx, config }),
     offsetY,
+  };
+}
+
+/**
+ * Rebuild only the bird layer on an existing scene. The noise field, star
+ * layer and vertical lift keep their identities so tuning a bird lever never
+ * re-rolls the clouds or the stars.
+ */
+export function rebuildSceneBirds(scene, { config = SKY_DEFAULTS, cellPx }) {
+  const { cols, rows } = scene.field;
+  return {
+    ...scene,
+    birdLayer: buildBirdLayer({ cols, rows, cellPx, config }),
   };
 }
 
