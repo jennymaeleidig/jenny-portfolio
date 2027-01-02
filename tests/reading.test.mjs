@@ -3,8 +3,7 @@ import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { DARK, THEME_STORAGE_KEY } from "../assets/theme-core.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
   SITE_HOST,
@@ -17,12 +16,13 @@ import {
   sharedSite,
   sitemapLocs,
   walk,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
-test("the pinned markdown parser renders CommonMark plus GFM tables and autolinks", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-parser-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-parser-dist-"));
+test("the pinned markdown parser renders CommonMark plus GFM tables and autolinks", (t) => {
+  const content = withTempDir(t, "portfolio-parser-");
+  const dist = withTempDir(t, "portfolio-parser-dist-");
   writeFileSync(
     join(content, "parser-fixture.md"),
     `---
@@ -412,9 +412,9 @@ describe("built site", () => {
   });
 });
 
-test("every emitted page is a route in the table, including the 404", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-drift-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-drift-dist-"));
+test("every emitted page is a route in the table, including the 404", (t) => {
+  const content = withTempDir(t, "portfolio-drift-");
+  const dist = withTempDir(t, "portfolio-drift-dist-");
   writeProject(
     content,
     "routed",
@@ -424,8 +424,8 @@ test("every emitted page is a route in the table, including the 404", () => {
 
   // The build's staging directory is temporary, so read the same route table
   // from sidecars staged separately, then compare it with the emitted pages.
-  const meta = mkdtempSync(join(tmpdir(), "portfolio-drift-meta-"));
-  const staging = mkdtempSync(join(tmpdir(), "portfolio-drift-staging-"));
+  const meta = withTempDir(t, "portfolio-drift-meta-");
+  const staging = withTempDir(t, "portfolio-drift-staging-");
   execFileSync(
     join(root, "scripts", "stage.sh"),
     [content, staging, meta, root],
