@@ -2,7 +2,7 @@
 year: 2023
 status: active
 category: software
-cover: /assets/projects/lazy-sundays/cover.png
+cover: /assets/projects/lazy-sundays/cover.webp
 tags:
   - next.js
   - react

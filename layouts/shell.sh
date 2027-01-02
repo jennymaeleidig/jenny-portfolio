@@ -22,9 +22,9 @@ shell_head() {
   # The host the sitemap writes against, so a page's canonical URL and its
   # sitemap entry cannot disagree. A page with nowhere to point is a build
   # error, the same as a build with no host to write a sitemap for.
-  local site=${SITE_HOST:-${BLOG_HOST:-}}
+  local site=${SITE_HOST:-}
   if [[ -z $site ]]; then
-    echo "error: SITE_HOST or BLOG_HOST is required to address a page" >&2
+    echo "error: SITE_HOST is required to address a page" >&2
     exit 1
   fi
   site=${site%/}
@@ -134,6 +134,20 @@ EOF
     <link rel="preload" href="/assets/fonts/CommitMonoV143-VF.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/assets/reset.css">
     <link rel="stylesheet" href="/assets/site.css">
+    <link rel="modulepreload" href="/assets/sky.js">
+    <link rel="modulepreload" href="/assets/theme.js">
+    <link rel="modulepreload" href="/assets/nav.js">
+    <link rel="modulepreload" href="/assets/sky-controller.mjs">
+    <link rel="modulepreload" href="/assets/theme-controller.mjs">
+    <link rel="modulepreload" href="/assets/nav-controller.mjs">
+    <link rel="modulepreload" href="/assets/sky-core.mjs">
+    <link rel="modulepreload" href="/assets/theme-core.mjs">
+    <link rel="modulepreload" href="/assets/wheel-core.mjs">
+    <link rel="modulepreload" href="/assets/sky-config.mjs">
+    <link rel="modulepreload" href="/assets/sky-field.mjs">
+    <link rel="modulepreload" href="/assets/sky-birds.mjs">
+    <link rel="modulepreload" href="/assets/sky-stars.mjs">
+    <link rel="modulepreload" href="/assets/sky-tone.mjs">
   </head>
   <body$(sky_levers_attr)>
 EOF

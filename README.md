@@ -28,11 +28,15 @@ sudo apt-get install cmark-gfm
 npm install  # ESLint, Prettier, Husky, lint-staged and the editor language servers
 
 make build   # writes dist/, the same tree CI deploys
+make dev     # writes dist/ with the sky tuning panel
 make test    # builds into a temporary directory and checks the emitted files
 make clean
 ```
 
-Node.js 22.22.2 or newer is required for the tests and the tooling.
+Use `make build`, `make dev`, or `./scripts/build.sh` as the supported build
+entry points rather than invoking `vendor/jenny/bin/jenny` directly.
+
+Node.js 24 or newer is required for the tests and the tooling.
 
 ### Formatting
 
@@ -110,6 +114,33 @@ python3 -m http.server -d dist 8000
 ```
 
 Then open `http://localhost:8000/` in a browser.
+
+### Vendored Jenny CLI
+
+The site generator at `vendor/jenny/bin/jenny` is vendored from `hmngwy/jenny`
+v1.2.5 (commit `624251884886dc22b50b2f909c5cd2f957425a86`) and keeps upstream
+CLI behavior. Normal local builds should go through `make build`, `make dev`,
+or `./scripts/build.sh`.
+
+If you run or debug `vendor/jenny/bin/jenny` directly, note these five upstream
+CLI caveats:
+
+- **`jenny -h` requires `.blogrc`**: Flags are parsed only after `.blogrc` is
+  sourced from the current directory; running `jenny -h` without `.blogrc`
+  exits with code `1`.
+- **Unknown flags exit with code `0`**: Unrecognized flags (such as `jenny -x`)
+  match the catch-all usage branch, print usage, and exit with code `0` instead
+  of reporting an error.
+- **Undocumented subcommands**: `usage()` only lists single-letter flags and
+  omits the `init`, `publish`, and `edit` subcommands defined in
+  `vendor/jenny/share/jenny/lib/subcommands.sh`.
+- **`-n` truncates `.bloglock` on disk**: Although its help text says it ignores
+  `.bloglock` when building, `-n` executes `: > $BLOG_LOCK` and empties the
+  file on disk.
+- **`SUPPRESS_UTILS_WARN=1` must be set in the environment**: On macOS, the
+  GNU-tools check runs (and exits `0` with a warning) before `.blogrc` is
+  loaded, so adding `SUPPRESS_UTILS_WARN=1` to `.blogrc` has no effect—pass
+  `SUPPRESS_UTILS_WARN=1` in the environment instead.
 
 ## Deployment
 

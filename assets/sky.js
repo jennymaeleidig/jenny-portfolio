@@ -9,4 +9,4 @@
 
 import { createSkyController } from "./sky-controller.mjs";
 
-createSkyController({ document, window });
+await createSkyController({ document, window });

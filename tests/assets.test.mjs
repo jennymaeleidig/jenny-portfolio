@@ -1,6 +1,7 @@
 // The paper and the sky: CSS, palette, font and the built assets
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -82,7 +83,7 @@ test("the sky sits behind the sheet with its poster and gradient fallbacks", () 
   }
 });
 
-function setupSky({
+async function setupSky({
   levers = false,
   reducedMotion = false,
   dark = false,
@@ -127,7 +128,7 @@ function setupSky({
     },
   });
 
-  const controller = createSkyController({
+  const controller = await createSkyController({
     document: env.document,
     window: env.window,
     globalTarget,
@@ -137,6 +138,7 @@ function setupSky({
     setTimeout: env.window.setTimeout,
     clearTimeout: env.window.clearTimeout,
     IntersectionObserver: env.window.IntersectionObserver,
+    Event: FakeEvent,
     randomSeed: () => 42,
     createWebglRenderer,
     createCpuRenderer: createCpuRenderer ?? (() => makeFakeRenderer("cpu")),
@@ -147,7 +149,7 @@ function setupSky({
   return { env, sky, canvas, globalTarget, scenes, renders, controller };
 }
 
-test("the sky's levers are development-only, never emitted", () => {
+test("the sky's levers are development-only, never emitted", async () => {
   const home = readFileSync(join(output, "index.html"), "utf8");
 
   assert.doesNotMatch(
@@ -161,18 +163,136 @@ test("the sky's levers are development-only, never emitted", () => {
     "the panel is not emitted without the flag",
   );
 
-  const prod = setupSky({ levers: false });
+  const prod = await setupSky({ levers: false });
   assert.equal(
     prod.globalTarget.skyLevers,
     undefined,
     "without data-sky-levers nothing is published globally",
   );
 
-  const dev = setupSky({ levers: true });
-  assert.equal(typeof dev.globalTarget.skyLevers?.rebuildBirds, "function");
-  assert.equal(typeof dev.globalTarget.skyLevers?.redraw, "function");
-  assert.equal(typeof dev.globalTarget.skyLevers?.rebuild, "function");
-  assert.equal(typeof dev.globalTarget.skyLevers?.restart, "function");
+  let leversReadyEvents = 0;
+  const devEnv = createBrowserEnv();
+  devEnv.document.body.setAttribute("data-sky-levers", "");
+  devEnv.document.addEventListener("skyleversready", () => {
+    leversReadyEvents += 1;
+  });
+  const devSky = new FakeElement("div", { className: "sky" });
+  const devCanvas = new FakeElement("canvas", {
+    className: "sky-canvas",
+    getContext: (type) => (type === "2d" ? {} : null),
+  });
+  devSky.append(devCanvas);
+  devEnv.document.body.append(devSky);
+  const devGlobal = {};
+  await createSkyController({
+    document: devEnv.document,
+    window: devEnv.window,
+    globalTarget: devGlobal,
+    Event: FakeEvent,
+    randomSeed: () => 42,
+    createCpuRenderer: () => ({ setScene() {}, render() {} }),
+  });
+  assert.equal(typeof devGlobal.skyLevers?.rebuildBirds, "function");
+  assert.equal(typeof devGlobal.skyLevers?.redraw, "function");
+  assert.equal(typeof devGlobal.skyLevers?.rebuild, "function");
+  assert.equal(typeof devGlobal.skyLevers?.restart, "function");
+  assert.equal(
+    leversReadyEvents,
+    1,
+    "skyleversready is dispatched once when data-sky-levers is present",
+  );
+});
+
+function staticLocalImports(file) {
+  const source = readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+  const specifiers = new Set();
+  for (const match of source.matchAll(
+    /(?:^|\n)\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["'](\.\/[^"']+)["']/g,
+  )) {
+    specifiers.add(match[1].slice(2));
+  }
+  return [...specifiers];
+}
+
+function entryModuleGraph(entries) {
+  const seen = new Set();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const mod = queue.shift();
+    if (seen.has(mod)) continue;
+    seen.add(mod);
+    for (const dep of staticLocalImports(join(root, "assets", mod))) {
+      if (!seen.has(dep)) queue.push(dep);
+    }
+  }
+  return [...seen].sort();
+}
+
+test("every page preloads the shared static module graph and lazy-loads sky renderers", () => {
+  const skyControllerSource = readFileSync(
+    join(root, "assets", "sky-controller.mjs"),
+    "utf8",
+  );
+  const skyStaticImports = staticLocalImports(join(root, "assets", "sky.js"));
+  assert.equal(
+    skyStaticImports.includes("sky-renderer.mjs"),
+    false,
+    "sky.js does not statically import sky-renderer.mjs",
+  );
+  assert.equal(
+    skyStaticImports.includes("sky-webgl.mjs"),
+    false,
+    "sky.js does not statically import sky-webgl.mjs",
+  );
+  assert.match(
+    skyControllerSource,
+    /import\("\.\/sky-webgl\.mjs"\)/,
+    "sky-controller.mjs dynamically imports the WebGL renderer",
+  );
+  assert.match(
+    skyControllerSource,
+    /import\("\.\/sky-renderer\.mjs"\)/,
+    "sky-controller.mjs dynamically imports the CPU renderer",
+  );
+
+  const expectedGraph = entryModuleGraph(["sky.js", "theme.js", "nav.js"]);
+  for (const lazy of ["sky-renderer.mjs", "sky-webgl.mjs", "sky-levers.mjs"]) {
+    assert.equal(
+      expectedGraph.includes(lazy),
+      false,
+      `${lazy} is excluded from the static entry module graph`,
+    );
+  }
+
+  for (const mod of expectedGraph) {
+    assert.equal(
+      statSync(join(output, "assets", mod)).isFile(),
+      true,
+      `preloaded module ${mod} is emitted`,
+    );
+  }
+
+  assert.ok(htmlFiles.length > 0, "the build emits non-redirect HTML pages");
+  for (const file of htmlFiles) {
+    const html = readFileSync(file, "utf8");
+    const head = html.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+    const preloads = [
+      ...head.matchAll(/<link rel="modulepreload" href="\/assets\/([^"]+)">/g),
+    ].map((match) => match[1]);
+
+    assert.equal(
+      preloads.length,
+      new Set(preloads).size,
+      `${relative(root, file)} has no duplicate modulepreload links`,
+    );
+    assert.deepEqual(
+      [...preloads].sort(),
+      expectedGraph,
+      `${relative(root, file)} preloads the exact static entry module graph`,
+    );
+  }
 });
 
 test("a SKY_LEVERS=1 build carries the levers on every page", () => {
@@ -249,7 +369,7 @@ test("a SKY_LEVERS=1 build carries the levers on every page", () => {
   assert.match(levers, /controller\.rebuildBirds\(\)/);
 });
 
-test("rebuildBirds updates only birdLayer without rebuilding field or starLayer", () => {
+test("rebuildBirds updates only birdLayer without rebuilding field or starLayer", async () => {
   let sceneCalls = 0;
   let birdCalls = 0;
   const field = { id: "field" };
@@ -257,7 +377,7 @@ test("rebuildBirds updates only birdLayer without rebuilding field or starLayer"
   const initialBirds = { id: "birds-1" };
   const updatedBirds = { id: "birds-2" };
 
-  const { scenes, renders, controller } = setupSky({
+  const { scenes, renders, controller } = await setupSky({
     levers: true,
     createScene: () => {
       sceneCalls += 1;
@@ -288,9 +408,9 @@ test("rebuildBirds updates only birdLayer without rebuilding field or starLayer"
   assert.equal(renders.length, rendersBefore + 1, "sky redraws after rebuild");
 });
 
-test("resize skips unchanged layouts, forces rebuild on restore/levers, and passes pannable", () => {
+test("resize skips unchanged layouts, forces rebuild on restore/levers, and passes pannable", async () => {
   const prodOptions = [];
-  const prod = setupSky({
+  const prod = await setupSky({
     levers: false,
     createScene: (opts) => {
       prodOptions.push(opts);
@@ -324,7 +444,7 @@ test("resize skips unchanged layouts, forces rebuild on restore/levers, and pass
   prod.controller.destroy();
 
   const devOptions = [];
-  const dev = setupSky({
+  const dev = await setupSky({
     levers: true,
     createScene: (opts) => {
       devOptions.push(opts);
@@ -350,9 +470,9 @@ test("resize skips unchanged layouts, forces rebuild on restore/levers, and pass
   dev.controller.destroy();
 });
 
-test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--fallback", () => {
+test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--fallback", async () => {
   // 1. Throwing createWebglRenderer falls back to 2D CPU renderer when available.
-  const cpuFallback = setupSky({
+  const cpuFallback = await setupSky({
     createWebglRenderer: () => {
       throw new Error("shader compile error");
     },
@@ -364,7 +484,7 @@ test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--f
   assert.equal(cpuFallback.scenes.length, 1);
 
   // 2. Throwing createWebglRenderer with no 2D context applies sky--fallback.
-  const noContextFallback = setupSky({
+  const noContextFallback = await setupSky({
     createWebglRenderer: () => {
       throw new Error("shader link error");
     },
@@ -374,7 +494,7 @@ test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--f
   assert.equal(noContextFallback.sky.classList.contains("sky--fallback"), true);
 
   // 3. Throwing WebGL renderer.setScene() falls back to 2D CPU renderer.
-  const setSceneCpuFallback = setupSky({
+  const setSceneCpuFallback = await setupSky({
     createWebglRenderer: () => ({
       setScene() {
         throw new Error("WebGL shader upload failed");
@@ -393,7 +513,7 @@ test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--f
   assert.equal(setSceneCpuFallback.renders.length, 1);
 
   // 4. Throwing WebGL renderer.setScene() with no 2D context applies sky--fallback.
-  const setSceneNoContext = setupSky({
+  const setSceneNoContext = await setupSky({
     createWebglRenderer: () => ({
       setScene() {
         throw new Error("WebGL shader upload failed");
@@ -946,8 +1066,8 @@ test("the page palette crosses in step with the sky", () => {
   );
 });
 
-test("the sky starts its crossing on the wheel's clock", () => {
-  const { env, renders, controller } = setupSky({ dark: false });
+test("the sky starts its crossing on the wheel's clock", async () => {
+  const { env, renders, controller } = await setupSky({ dark: false });
 
   // Initial render is light (mix = 0).
   assert.equal(renders[renders.length - 1].mix, 0);
@@ -1024,4 +1144,56 @@ test("each registered token starts at the colour its theme declares", () => {
       `--${token}'s registered initial value matches the light palette`,
     );
   }
+});
+
+test("committed project covers stay within the 1344px width cap and byte budgets", () => {
+  const MAX_COVER_WIDTH = 1344;
+  const MAX_COVER_BYTES = 160 * 1024;
+  const MAX_TOTAL_COVER_BYTES = 1_500_000;
+
+  const covers = walk(join(root, "assets", "projects"))
+    .filter((file) => /\/cover\.[^/]+$/.test(file))
+    .sort();
+  assert.ok(covers.length > 0, "committed project covers exist");
+
+  let totalBytes = 0;
+  for (const file of covers) {
+    const rel = relative(root, file);
+    const bytes = statSync(file).size;
+    totalBytes += bytes;
+
+    const dims = spawnSync(
+      "bash",
+      [
+        "-c",
+        'set -euo pipefail; source "$1"; image_dimensions "$2"',
+        "_",
+        join(root, "scripts", "image.sh"),
+        file,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(dims.status, 0, `${rel} dimensions are readable`);
+    const [width, height] = dims.stdout.trim().split(/\s+/).map(Number);
+    assert.ok(
+      Number.isInteger(width) &&
+        width > 0 &&
+        Number.isInteger(height) &&
+        height > 0,
+      `${rel} has positive integer dimensions`,
+    );
+    assert.ok(
+      width <= MAX_COVER_WIDTH,
+      `${rel} width (${width}px) exceeds ${MAX_COVER_WIDTH}px cap`,
+    );
+    assert.ok(
+      bytes <= MAX_COVER_BYTES,
+      `${rel} size (${bytes} bytes) exceeds ${MAX_COVER_BYTES}-byte per-cover budget`,
+    );
+  }
+
+  assert.ok(
+    totalBytes <= MAX_TOTAL_COVER_BYTES,
+    `total cover bytes (${totalBytes}) exceeds ${MAX_TOTAL_COVER_BYTES}-byte budget`,
+  );
 });

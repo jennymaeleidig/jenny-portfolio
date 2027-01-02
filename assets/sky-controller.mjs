@@ -8,13 +8,21 @@ import { isDark } from "./theme-core.mjs";
 import {
   SKY_DEFAULTS,
   TRANSITION_MS,
-  createBirdLayer,
   createScene,
   frameLayout,
+  rebuildSceneBirds,
   transitionMix,
 } from "./sky-core.mjs";
-import { createCpuRenderer } from "./sky-renderer.mjs";
-import { createWebglRenderer } from "./sky-webgl.mjs";
+
+async function defaultCreateWebglRenderer(options) {
+  const { createWebglRenderer } = await import("./sky-webgl.mjs");
+  return createWebglRenderer(options);
+}
+
+async function defaultCreateCpuRenderer(options) {
+  const { createCpuRenderer } = await import("./sky-renderer.mjs");
+  return createCpuRenderer(options);
+}
 
 // A visit gets its own sky, and its own birds. Both seeds are chosen once
 // per page load, so the field and the birds stay put across internal
@@ -38,14 +46,16 @@ function defaultRandomSeed() {
  * @param {typeof globalThis.setTimeout} [deps.setTimeout]
  * @param {typeof globalThis.clearTimeout} [deps.clearTimeout]
  * @param {typeof globalThis.IntersectionObserver} [deps.IntersectionObserver]
+ * @param {typeof globalThis.Event} [deps.Event]
  * @param {typeof createScene} [deps.createScene]
- * @param {typeof createBirdLayer} [deps.createBirdLayer]
- * @param {typeof createCpuRenderer} [deps.createCpuRenderer]
- * @param {typeof createWebglRenderer} [deps.createWebglRenderer]
+ * @param {((opts: { cols: number, rows: number, cellPx: number, config: typeof SKY_DEFAULTS }) => unknown) | null} [deps.createBirdLayer]
+ * @param {typeof rebuildSceneBirds} [deps.rebuildSceneBirds]
+ * @param {(opts: { config: typeof SKY_DEFAULTS, context: CanvasRenderingContext2D }) => unknown} [deps.createCpuRenderer]
+ * @param {(opts: { canvas: HTMLCanvasElement, config: typeof SKY_DEFAULTS }) => unknown} [deps.createWebglRenderer]
  * @param {() => number} [deps.randomSeed]
  * @param {Partial<typeof SKY_DEFAULTS> | null} [deps.config]
  */
-export function createSkyController({
+export async function createSkyController({
   document,
   window,
   globalTarget = globalThis,
@@ -63,10 +73,12 @@ export function createSkyController({
     ? window.clearTimeout.bind(window)
     : globalThis.clearTimeout,
   IntersectionObserver = window.IntersectionObserver,
+  Event: EventCtor = window.Event ?? globalThis.Event,
   createScene: buildScene = createScene,
-  createBirdLayer: buildBirdLayer = createBirdLayer,
-  createCpuRenderer: buildCpuRenderer = createCpuRenderer,
-  createWebglRenderer: buildWebglRenderer = createWebglRenderer,
+  createBirdLayer: buildBirdLayer = null,
+  rebuildSceneBirds: rebuildBirdsLayer = rebuildSceneBirds,
+  createCpuRenderer: buildCpuRenderer = defaultCreateCpuRenderer,
+  createWebglRenderer: buildWebglRenderer = defaultCreateWebglRenderer,
   randomSeed = defaultRandomSeed,
   config: configOverrides = null,
 }) {
@@ -90,9 +102,15 @@ export function createSkyController({
         typeof canvas.getContext === "function"
           ? canvas.getContext("2d", { alpha: true })
           : null;
-      return context === null
-        ? null
-        : { renderer: buildCpuRenderer({ config, context }), kind: "cpu" };
+      if (context === null) return null;
+      const cpu = buildCpuRenderer({ config, context });
+      if (cpu && typeof cpu.then === "function") {
+        return cpu.then(
+          (resolved) => (resolved ? { renderer: resolved, kind: "cpu" } : null),
+          () => null,
+        );
+      }
+      return cpu ? { renderer: cpu, kind: "cpu" } : null;
     } catch {
       return null;
     }
@@ -103,7 +121,7 @@ export function createSkyController({
    * scene in one fragment pass; the CPU adapter stays canonical, backs a levers
    * build, and serves a reader who already prefers reduced motion at load.
    */
-  function selectRenderer() {
+  async function selectRenderer() {
     const prefersCpu =
       document.body.hasAttribute("data-sky-levers") ||
       (typeof window.matchMedia === "function" &&
@@ -111,17 +129,17 @@ export function createSkyController({
 
     if (!prefersCpu) {
       try {
-        const webgl = buildWebglRenderer({ canvas, config });
+        const webgl = await buildWebglRenderer({ canvas, config });
         if (webgl) return { renderer: webgl, kind: "webgl" };
       } catch {
         // Shader compilation, linking, or WebGL setup failed; fall back to 2D.
       }
     }
 
-    return selectCpuRenderer();
+    return await selectCpuRenderer();
   }
 
-  const selected = selectRenderer();
+  const selected = await selectRenderer();
   if (selected === null) {
     // No 2D context: show the poster over the gradient. The page is otherwise
     // untouched.
@@ -158,32 +176,50 @@ export function createSkyController({
     sky.classList.add("sky--fallback");
   }
 
+  function finishCpuFallback(cpu, nextScene, onDone) {
+    if (cpu) {
+      renderer = cpu.renderer;
+      rendererKind = cpu.kind;
+      try {
+        renderer.setScene(nextScene);
+        onDone?.();
+        return true;
+      } catch {
+        fallback();
+        return false;
+      }
+    }
+    fallback();
+    return false;
+  }
+
   /**
    * Apply a scene to the active renderer. If a WebGL renderer throws during
    * scene upload or shader compilation, fall back to the 2D CPU renderer or to
    * the static poster layer when no 2D context exists.
    *
    * @param {ReturnType<typeof createScene>} nextScene
+   * @param {() => void} [onDone]
    */
-  function applyScene(nextScene) {
+  function applyScene(nextScene, onDone) {
     if (!renderer) return false;
     try {
       renderer.setScene(nextScene);
+      onDone?.();
       return true;
     } catch {
       if (rendererKind === "webgl") {
         const cpu = selectCpuRenderer();
-        if (cpu) {
-          renderer = cpu.renderer;
-          rendererKind = cpu.kind;
-          try {
-            renderer.setScene(nextScene);
-            return true;
-          } catch {
-            fallback();
-            return false;
-          }
+        if (cpu && typeof cpu.then === "function") {
+          return cpu.then(
+            (resolved) => finishCpuFallback(resolved, nextScene, onDone),
+            () => {
+              fallback();
+              return false;
+            },
+          );
         }
+        return finishCpuFallback(cpu, nextScene, onDone);
       }
       fallback();
       return false;
@@ -268,8 +304,7 @@ export function createSkyController({
       cellPx,
       pannable: document.body.hasAttribute("data-sky-levers"),
     });
-    if (!applyScene(scene)) return;
-    draw();
+    return applyScene(scene, draw);
   }
 
   // A bird lever resizes or reseeds only the bird layer. The noise field, the
@@ -277,17 +312,18 @@ export function createSkyController({
   // so tuning a bird never re-rolls the clouds or the stars.
   function rebuildBirds() {
     if (!scene || !renderer) return;
-    scene = {
-      ...scene,
-      birdLayer: buildBirdLayer({
-        cols: canvas.width,
-        rows: canvas.height,
-        cellPx,
-        config,
-      }),
-    };
-    if (!applyScene(scene)) return;
-    draw();
+    scene = buildBirdLayer
+      ? {
+          ...scene,
+          birdLayer: buildBirdLayer({
+            cols: canvas.width,
+            rows: canvas.height,
+            cellPx,
+            config,
+          }),
+        }
+      : rebuildBirdsLayer(scene, { config, cellPx });
+    return applyScene(scene, draw);
   }
 
   function stop() {
@@ -414,9 +450,12 @@ export function createSkyController({
       rebuildBirds,
       restart: start,
     };
+    if (typeof document.dispatchEvent === "function") {
+      document.dispatchEvent(new EventCtor("skyleversready"));
+    }
   }
 
-  resize();
+  await resize();
   start();
 
   function destroy() {
