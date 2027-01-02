@@ -265,7 +265,7 @@ image_dimensions() {
   [[ -f $file && -r $file ]] || return 1
 
   # Inspect the first 2 bytes to dispatch without scanning non-JPEG files.
-  magic=$(dd if="$file" bs=2 count=1 2>/dev/null | od -An -tu1 -v | LC_ALL=C awk '{ printf "%d %d", $1+0, $2+0 }')
+  magic=$(dd if="$file" bs=2 count=1 2>/dev/null | od -An -tu1 -v | LC_ALL=C awk 'NF >= 2 { printf "%d %d", $1+0, $2+0; exit }')
   case $magic in
     "137 80" | "82 73")
       _image_dims_png_or_webp "$file"
