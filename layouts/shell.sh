@@ -136,6 +136,7 @@ EOF
     <link rel="stylesheet" href="/assets/site.css">
     <link rel="modulepreload" href="/assets/sky.js">
     <link rel="modulepreload" href="/assets/theme.js">
+    <link rel="modulepreload" href="/assets/layout-controller.mjs">
     <link rel="modulepreload" href="/assets/nav.js">
     <link rel="modulepreload" href="/assets/sky-controller.mjs">
     <link rel="modulepreload" href="/assets/theme-controller.mjs">

@@ -943,6 +943,64 @@ main > :last-child > :last-child {
 }
 
 /*
+ * When a region's text and palette strip cannot share one line, the region
+ * stacks: the strip becomes its own full-width band and the motion toggle sits
+ * between the text and the band, centered on both axes with equal space above
+ * and below. The layout controller sets data-stacked from measured widths.
+ */
+.site-header[data-stacked] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding-right: 0;
+}
+
+.site-header[data-stacked] nav {
+  width: 100%;
+}
+
+.site-footer[data-stacked] {
+  justify-content: space-between;
+  gap: 1ch;
+  padding-left: 0;
+}
+
+.site-header[data-stacked] .palette-strip,
+.site-footer[data-stacked] .palette-strip {
+  position: relative;
+  inset: auto;
+  justify-content: space-between;
+}
+
+.site-header[data-stacked] .palette-strip {
+  width: 100%;
+  margin-top: 0;
+}
+
+.site-footer[data-stacked] .palette-strip {
+  order: -2;
+  flex: 0 0 100%;
+  margin-bottom: 0;
+}
+
+.site-header[data-stacked] .sky-toggle,
+.site-footer[data-stacked] .sky-toggle {
+  position: relative;
+  inset: auto;
+  margin-block: calc(var(--line-height) / 2);
+}
+
+.site-header[data-stacked] .sky-toggle {
+  align-self: center;
+}
+
+.site-footer[data-stacked] .sky-toggle {
+  order: -1;
+  flex: 0 0 100%;
+  margin-left: 0;
+}
+
+/*
  * The wheel's structural CSS. The viewport carries the perspective and the
  * stage is a zero-size centre point that preserves the 3D context. Nothing
  * here clips, masks, filters or shades: the 105 degree arc stays inside the

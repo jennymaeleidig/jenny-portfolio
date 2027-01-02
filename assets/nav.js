@@ -9,5 +9,7 @@
  */
 
 import { createNavController } from "./nav-controller.mjs";
+import { createLayoutController } from "./layout-controller.mjs";
 
+createLayoutController({ document, window });
 createNavController({ document, window });
