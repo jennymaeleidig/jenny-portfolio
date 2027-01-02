@@ -879,6 +879,10 @@ main > :last-child > :last-child {
  * line and carries the same 24px minimum touch target. Hidden in markup until
  * sky.js reveals it, so it stays absent without JS or in fallback mode.
  */
+.sky-toggle-row {
+  display: contents;
+}
+
 .sky-toggle {
   --notch-inset-y: calc(
     var(--sheet-pad-y) + (var(--line-height) - var(--notch-size)) / 2
@@ -905,6 +909,11 @@ main > :last-child > :last-child {
 }
 
 .sky-toggle[hidden] {
+  display: none;
+}
+
+/* One control on a single-line region; stacked regions show the full row. */
+.sky-toggle-row > .sky-toggle + .sky-toggle {
   display: none;
 }
 
@@ -982,21 +991,33 @@ main > :last-child > :last-child {
   margin-bottom: 0;
 }
 
-.site-header[data-stacked] .sky-toggle,
-.site-footer[data-stacked] .sky-toggle {
-  position: relative;
-  inset: auto;
+.site-header[data-stacked] .sky-toggle-row,
+.site-footer[data-stacked] .sky-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  /* Centers the six icons over the six gaps between the seven swatches. */
+  padding-inline: max(
+    0px,
+    calc(var(--notch-size) + (100% - 7 * var(--notch-size)) / 12 - 12px)
+  );
   margin-block: calc(var(--line-height) / 2);
 }
 
-.site-header[data-stacked] .sky-toggle {
-  align-self: center;
-}
-
-.site-footer[data-stacked] .sky-toggle {
+.site-footer[data-stacked] .sky-toggle-row {
   order: -1;
   flex: 0 0 100%;
   margin-left: 0;
+}
+
+.site-header[data-stacked] .sky-toggle-row .sky-toggle,
+.site-footer[data-stacked] .sky-toggle-row .sky-toggle {
+  position: relative;
+  inset: auto;
+  display: inline-flex;
+  align-self: center;
+  margin: 0;
 }
 
 /*

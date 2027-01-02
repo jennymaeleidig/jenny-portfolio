@@ -224,7 +224,12 @@ palette_strip() {
 # hidden in markup so it stays absent when JavaScript is unavailable or when
 # the sky falls back to its static poster; assets/sky.js reveals and syncs it.
 sky_toggle() {
-  printf '<button class="sky-toggle" type="button" aria-pressed="false" aria-label="Pause sky animation" title="Pause sky animation" hidden><span class="sky-toggle-icon" aria-hidden="true"></span></button>'
+  local _
+  printf '<span class="sky-toggle-row">'
+  for _ in 1 2 3 4 5 6; do
+    printf '<button class="sky-toggle" type="button" aria-pressed="false" aria-label="Pause sky animation" title="Pause sky animation" hidden><span class="sky-toggle-icon" aria-hidden="true"></span></button>'
+  done
+  printf '</span>'
 }
 
 page_open() {

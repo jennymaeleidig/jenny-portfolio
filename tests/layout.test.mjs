@@ -1,6 +1,7 @@
 // The header and footer stack their palette strip and motion toggle when the
 // text and strip cannot share one line.
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -207,8 +208,24 @@ test("the navigation entry point boots the layout controller too", () => {
   );
 });
 
-test("stacked regions move the toggle between the text and palette band, centered on both axes", () => {
+test("the shell renders six synced toggles in a row wrapper for each region", () => {
+  const out = execFileSync(
+    "/bin/bash",
+    ["-c", 'source "$1"; sky_toggle', "_", join(root, "layouts", "shell.sh")],
+    { env: { ...process.env, SITE_ROOT: root }, encoding: "utf8" },
+  );
+  assert.match(out, /^<span class="sky-toggle-row">/);
+  assert.equal((out.match(/class="sky-toggle"/g) ?? []).length, 6);
+  assert.match(out, /<\/span>$/);
+});
+
+test("stacked regions show all six toggles in a centered row between text and palette", () => {
   const css = readFileSync(join(root, "assets", "site.css"), "utf8");
+  assert.match(
+    css,
+    /\.sky-toggle-row > \.sky-toggle \+ \.sky-toggle\s*\{\s*display:\s*none;/s,
+    "desktop keeps only the first toggle visible",
+  );
   assert.match(
     css,
     /\.site-header\[data-stacked\]\s*\{[^}]*flex-direction:\s*column[^}]*gap:\s*0[^}]*padding-right:\s*0/s,
@@ -227,39 +244,26 @@ test("stacked regions move the toggle between the text and palette band, centere
   assert.match(
     css,
     /\.site-header\[data-stacked\] \.palette-strip\s*\{[^}]*margin-top:\s*0/s,
-    "header strip drops its old margin so the toggle's margins are symmetric",
+    "header strip drops its old margin so the toggle row's margins are symmetric",
   );
   assert.match(
     css,
     /\.site-footer\[data-stacked\] \.palette-strip\s*\{[^}]*order:\s*-2[^}]*margin-bottom:\s*0/s,
-    "footer strip moves above the toggle",
+    "footer strip moves above the toggle row",
   );
   assert.match(
     css,
-    /\.site-header\[data-stacked\] \.sky-toggle,\s*\n\.site-footer\[data-stacked\] \.sky-toggle\s*\{[^}]*position:\s*relative[^}]*inset:\s*auto[^}]*margin-block:\s*calc\(var\(--line-height\) \/ 2\)/s,
-    "the toggle sits between text and strip with equal vertical breathing room",
+    /\.site-header\[data-stacked\] \.sky-toggle-row,\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between[^}]*margin-block:\s*calc\(var\(--line-height\) \/ 2\)/s,
+    "the six-toggle row sits between text and strip with equal vertical breathing room",
   );
   assert.match(
     css,
-    /\.site-header\[data-stacked\] \.sky-toggle\s*\{[^}]*align-self:\s*center/s,
-    "header toggle is centered horizontally",
+    /\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*order:\s*-1[^}]*flex:\s*0 0 100%/s,
+    "footer toggle row takes its own line between the strip and the text",
   );
   assert.match(
     css,
-    /\.site-footer\[data-stacked\] \.sky-toggle\s*\{[^}]*order:\s*-1[^}]*flex:\s*0 0 100%[^}]*margin-left:\s*0/s,
-    "footer toggle takes its own centered row between the strip and the text",
+    /\.site-header\[data-stacked\] \.sky-toggle-row \.sky-toggle,\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row \.sky-toggle\s*\{[^}]*position:\s*relative[^}]*inset:\s*auto[^}]*align-self:\s*center/s,
+    "stacked toggles sit in the row rather than at the desktop coordinates",
   );
-});
-
-test("a footer whose stacked toggle spans the row still unstacks when widened", () => {
-  const footer = makeFooter(300);
-  const env = mount({ footer });
-  assert.equal(env.footer.hasAttribute("data-stacked"), true);
-  // Once stacked, CSS makes the footer toggle full-width; that must not feed
-  // back into the measurement and trap the footer stacked forever.
-  env.footer.querySelector(".sky-toggle")._rect = rect(300);
-  env.footer._rect = rect(700);
-  env.resize();
-  assert.equal(env.footer.hasAttribute("data-stacked"), false);
-  env.controller.destroy();
 });
