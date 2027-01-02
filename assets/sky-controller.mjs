@@ -74,6 +74,8 @@ export async function createSkyController({
     : globalThis.clearTimeout,
   IntersectionObserver = window.IntersectionObserver,
   Event: EventCtor = window.Event ?? globalThis.Event,
+  Element: ElementCtor = window.Element ?? globalThis.Element,
+  localStorage = window.localStorage ?? globalThis.localStorage,
   createScene: buildScene = createScene,
   createBirdLayer: buildBirdLayer = null,
   rebuildSceneBirds: rebuildBirdsLayer = rebuildSceneBirds,
@@ -82,6 +84,40 @@ export async function createSkyController({
   randomSeed = defaultRandomSeed,
   config: configOverrides = null,
 }) {
+  const PAUSE_STORAGE_KEY = "sky-paused";
+
+  function readPaused() {
+    try {
+      return localStorage?.getItem(PAUSE_STORAGE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  /** @param {boolean} paused */
+  function writePaused(paused) {
+    try {
+      localStorage?.setItem(PAUSE_STORAGE_KEY, paused ? "true" : "false");
+    } catch {
+      // A blocked storage keeps the choice for this page session only.
+    }
+  }
+
+  function toggles() {
+    if (typeof document.querySelectorAll !== "function") return [];
+    return [
+      .../** @type {NodeListOf<HTMLButtonElement>} */ (
+        document.querySelectorAll(".sky-toggle")
+      ),
+    ];
+  }
+
+  function hideToggles() {
+    for (const control of toggles()) {
+      control.hidden = true;
+    }
+  }
+
   const config = {
     ...SKY_DEFAULTS,
     seed: randomSeed(),
@@ -144,6 +180,8 @@ export async function createSkyController({
     // No 2D context: show the poster over the gradient. The page is otherwise
     // untouched.
     sky.classList.add("sky--fallback");
+    hideToggles();
+    document.addEventListener("sky-sync", hideToggles);
     return null;
   }
 
@@ -154,6 +192,7 @@ export async function createSkyController({
 
   let scene = null;
   let dark = isDark(document.documentElement.dataset.theme);
+  let userPaused = readPaused();
   // The mix the sky has reached, and the crossing in flight, if any. A
   // crossing is interrupted by taking the current mix as its new origin, so
   // toggling mid-dusk continues from where the sky is.
@@ -169,11 +208,24 @@ export async function createSkyController({
   /** @type {IntersectionObserver | null} */
   let observer = null;
 
+  function isPaused() {
+    return userPaused || reducedMotion.matches;
+  }
+
+  function syncToggles() {
+    const paused = isPaused();
+    for (const control of toggles()) {
+      control.hidden = false;
+      control.setAttribute("aria-pressed", String(paused));
+    }
+  }
+
   function fallback() {
     stop();
     renderer = null;
     rendererKind = "none";
     sky.classList.add("sky--fallback");
+    hideToggles();
   }
 
   function finishCpuFallback(cpu, nextScene, onDone) {
@@ -362,7 +414,7 @@ export async function createSkyController({
   function start() {
     stop();
     if (!renderer) return;
-    if (reducedMotion.matches || document.hidden || !inView) {
+    if (isPaused() || document.hidden || !inView) {
       draw();
       return;
     }
@@ -393,15 +445,42 @@ export async function createSkyController({
   // the sky never freezes half-way to night.
   const onMotionChange = () => {
     if (reducedMotion.matches && flight) settle(performance.now(), flight.to);
+    syncToggles();
     start();
   };
   reducedMotion.addEventListener("change", onMotionChange);
+
+  // Delegated click handling for both header and footer sky motion toggles.
+  // Pausing mid-flight settles any active theme crossing immediately.
+  const onClick = (event) => {
+    if (typeof ElementCtor !== "function") return;
+    if (!(event.target instanceof ElementCtor)) return;
+    const control = event.target.closest(".sky-toggle");
+    if (!control) return;
+    event.preventDefault();
+    if (reducedMotion.matches) {
+      syncToggles();
+      return;
+    }
+    userPaused = !userPaused;
+    writePaused(userPaused);
+    syncToggles();
+    if (userPaused) {
+      if (flight) settle(performance.now(), flight.to);
+      stop();
+    } else {
+      start();
+    }
+  };
+  document.addEventListener("click", onClick);
+  document.addEventListener("sky-sync", syncToggles);
 
   // The palette strip flips the theme without touching the field or the
   // seed; the clouds cross from one ramp to the other, and stars fade in
   // with the darkening clear band. The crossing takes the wheel's own turn
   // time, so the sky and the strip finish as one gesture. Reduced motion, a
-  // hidden tab or a sky out of view all resolve the crossing in one frame.
+  // paused sky, a hidden tab or a sky out of view all resolve the crossing
+  // in one frame.
   const onThemeChange = () => {
     const next = isDark(document.documentElement.dataset.theme);
     if (next === dark) return;
@@ -409,7 +488,7 @@ export async function createSkyController({
 
     const target = dark ? 1 : 0;
     const now = performance.now();
-    if (reducedMotion.matches || document.hidden || !inView) {
+    if (isPaused() || document.hidden || !inView) {
       settle(now, target);
       return;
     }
@@ -419,7 +498,7 @@ export async function createSkyController({
     // style change. One frame of wait puts the three on the same clock.
     requestAnimationFrame(() => {
       const startedAt = performance.now();
-      if (reducedMotion.matches || document.hidden || !inView) {
+      if (isPaused() || document.hidden || !inView) {
         settle(startedAt, target);
         return;
       }
@@ -455,6 +534,7 @@ export async function createSkyController({
     }
   }
 
+  syncToggles();
   await resize();
   start();
 
@@ -466,6 +546,8 @@ export async function createSkyController({
     canvas.removeEventListener("webglcontextrestored", onContextRestored);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     reducedMotion.removeEventListener("change", onMotionChange);
+    document.removeEventListener("click", onClick);
+    document.removeEventListener("sky-sync", syncToggles);
     document.removeEventListener("themechange", onThemeChange);
     window.removeEventListener("resize", onResize);
   }

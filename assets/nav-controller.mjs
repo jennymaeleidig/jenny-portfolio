@@ -155,6 +155,7 @@ export function createNavController({
         sheet.replaceChildren(...next.childNodes);
         syncHeader(nextDocument);
         document.dispatchEvent(new Event("theme-sync"));
+        document.dispatchEvent(new Event("sky-sync"));
         focusMain();
       };
 
