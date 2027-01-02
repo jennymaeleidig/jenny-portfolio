@@ -1,5 +1,5 @@
 // The catalogue: order, filters and the tab bar
-import { test } from "node:test";
+import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,8 +21,6 @@ import {
   tabBar,
   writeProject,
 } from "./support/site.mjs";
-
-const { output, siteCss } = await sharedSite();
 
 test("/work/projects lists every project, newest first, with order pinning above newer work", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-catalogue-"));
@@ -169,296 +167,314 @@ publication: https://example.com/an-article`,
   assert.ok(hrefs.includes("https://example.com/an-article"));
 });
 
-test("the work pages carry Projects and Career tabs, marking only the current page", () => {
-  const routes = [
-    [cataloguePage(output), "/work/projects/"],
-    [join(output, "work", "career", "index.html"), "/work/career/"],
-    ...CAREER_SECTIONS.map((section) => [
-      join(output, "work", "career", section, "index.html"),
-      "/work/career/",
-    ]),
-    ...["games", "sound", "hardware", "software", "articles"].map(
-      (category) => [
-        join(output, "work", category, "index.html"),
-        "/work/projects/",
-      ],
-    ),
-  ];
+describe("built site", () => {
+  let output;
+  let siteCss;
 
-  for (const [file, current] of routes) {
-    const html = readFileSync(file, "utf8");
-    const bar = tabBar(html);
-    assert.match(
-      bar,
-      /<a href="\/work\/projects\/"[^>]*>Projects<\/a>/,
-      `${relative(root, file)} links to Projects`,
-    );
-    assert.match(
-      bar,
-      /<a href="\/work\/career\/"[^>]*>Career<\/a>/,
-      `${relative(root, file)} links to Career`,
-    );
-    assert.deepEqual(
-      currentTabs(html),
-      [current],
-      `${relative(root, file)} marks only ${current} as current`,
-    );
-  }
+  before(async () => {
+    ({ output, siteCss } = await sharedSite());
+  });
 
-  // The filters are each side's own: projects filter by category, the career
-  // record filters by section, and neither borrows the other's.
-  const career = readFileSync(
-    join(output, "work", "career", "index.html"),
-    "utf8",
-  );
-  assert.doesNotMatch(
-    career,
-    /<nav aria-label="Categories"/,
-    "category filters stay on the Projects side",
-  );
-  assert.deepEqual(filterLabels(career), [
-    "All",
-    "Experience",
-    "Volunteering",
-    "Education",
-    "Skills",
-  ]);
-
-  const projects = readFileSync(cataloguePage(output), "utf8");
-  assert.deepEqual(filterLabels(projects), [
-    "All",
-    "Games",
-    "Sound",
-    "Hardware",
-    "Software",
-    "Articles",
-  ]);
-});
-
-test("each career filter marks its own section, and All marks every one", () => {
-  const all = readFileSync(
-    join(output, "work", "career", "index.html"),
-    "utf8",
-  );
-  assert.deepEqual(careerHeadings(all), [
-    "Experience",
-    "Volunteering",
-    "Education",
-    "Skills",
-  ]);
-
-  for (const section of CAREER_SECTIONS) {
-    const page = readFileSync(
-      join(output, "work", "career", section, "index.html"),
-      "utf8",
-    );
-    const label = section[0].toUpperCase() + section.slice(1);
-    assert.match(
-      page,
-      new RegExp(`<h1>${label}</h1>`),
-      `/work/career/${section}/ is titled ${label}`,
-    );
-    assert.deepEqual(
-      careerHeadings(page),
-      [],
-      `/work/career/${section}/ does not repeat its own name above the disclosures`,
-    );
-    assert.doesNotMatch(
-      page,
-      /career-section-ruled/,
-      `/work/career/${section}/ repeats neither its heading nor the rule under it`,
-    );
-    assert.deepEqual(
-      currentFilters(page),
-      [`/work/career/${section}/`],
-      `/work/career/${section}/ marks only its own filter`,
-    );
-  }
-
-  assert.deepEqual(
-    currentFilters(all),
-    ["/work/career/"],
-    "the whole record marks All as current",
-  );
-});
-
-test("the page header marks the current section, and current links stay ink", () => {
-  /** @type {Array<[string, string[]]>} */
-  const routes = [
-    [join(output, "index.html"), ["/"]],
-    [join(output, "404.html"), []],
-    [cataloguePage(output), ["/work/projects/"]],
-    [join(output, "work", "career", "index.html"), ["/work/projects/"]],
-    .../** @type {Array<[string, string[]]>} */ (
-      CAREER_SECTIONS.map((section) => [
+  test("the work pages carry Projects and Career tabs, marking only the current page", () => {
+    const routes = [
+      [cataloguePage(output), "/work/projects/"],
+      [join(output, "work", "career", "index.html"), "/work/career/"],
+      ...CAREER_SECTIONS.map((section) => [
         join(output, "work", "career", section, "index.html"),
-        ["/work/projects/"],
-      ])
-    ),
-    .../** @type {Array<[string, string[]]>} */ (
-      ["games", "sound", "hardware", "software", "articles"].map((category) => [
-        join(output, "work", category, "index.html"),
-        ["/work/projects/"],
-      ])
-    ),
-    [
-      join(output, "projects", "example-project", "index.html"),
-      ["/work/projects/"],
-    ],
-    [join(output, "about", "index.html"), ["/about/"]],
-    [join(output, "now", "index.html"), ["/now/"]],
-  ];
-
-  for (const [file, current] of routes) {
-    const html = readFileSync(file, "utf8");
-    assert.deepEqual(
-      currentNavLinks(html),
-      current,
-      `${relative(root, file)} marks only its section as current`,
-    );
-  }
-
-  const rules = [
-    /\.site-header a\[aria-current="page"\][^{]*\{[^}]*color:\s*var\(--ink\)/s,
-    /\.tab-bar a\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--ink\)/s,
-  ];
-  for (const rule of rules) {
-    assert.match(
-      siteCss,
-      rule,
-      "selected links are the plain ink colour, not a bright accent",
-    );
-  }
-
-  // The header rests in the accent and answers hover in ink, so the one ink
-  // link is the section the reader is on.
-  assert.match(
-    siteCss,
-    /\.site-header a,[^{]*\{[^}]*color:\s*var\(--accent\)/s,
-    "header links rest in the accent colour",
-  );
-  assert.match(
-    siteCss,
-    /\.site-header a:hover,[^{]*\{[^}]*color:\s*var\(--ink\)/s,
-    "header links answer hover in ink",
-  );
-  assert.match(
-    siteCss,
-    /\na:hover\s*\{[^}]*color:\s*var\(--ink\)/s,
-    "every link answers hover in ink, the way the nav does",
-  );
-});
-
-test("/work/career is a normal-shell career page with one heading and only the narrow record", () => {
-  const career = readFileSync(
-    join(output, "work", "career", "index.html"),
-    "utf8",
-  );
-
-  assert.equal(
-    (career.match(/<h1\b/g) ?? []).length,
-    1,
-    "the career page has one heading",
-  );
-  assert.match(career, /<h1>Career<\/h1>/);
-  assert.match(career, /<canvas class="sky-canvas"><\/canvas>/);
-  assert.match(
-    career,
-    /<script type="module" src="\/assets\/sky\.js"><\/script>/,
-  );
-  assert.match(
-    career,
-    /<script type="module" src="\/assets\/nav\.js"><\/script>/,
-  );
-
-  const headings = [
-    ...career.matchAll(/<h2 id="career-[^"]+">([^<]+)<\/h2>/g),
-  ].map(([, text]) => text);
-  assert.deepEqual(headings, [
-    "Experience",
-    "Volunteering",
-    "Education",
-    "Skills",
-  ]);
-
-  const experience = careerSection(career, "experience");
-  for (const section of ["experience", "volunteering", "education"]) {
-    const block = careerSection(career, section);
-    const disclosures = [
-      ...block.matchAll(
-        /<details class="career-disclosure">([\s\S]*?)<\/details>/g,
+        "/work/career/",
+      ]),
+      ...["games", "sound", "hardware", "software", "articles"].map(
+        (category) => [
+          join(output, "work", category, "index.html"),
+          "/work/projects/",
+        ],
       ),
-    ].map(([, body]) => body);
+    ];
 
-    assert.ok(disclosures.length > 0, `${section} carries its disclosures`);
-    for (const disclosure of disclosures) {
-      const summary = disclosure.match(/<summary>([^<]+)<\/summary>/)?.[1];
-      assert.ok(
-        summary?.includes(" - "),
-        `${section} summarises each entry as title, then organization`,
+    for (const [file, current] of routes) {
+      const html = readFileSync(file, "utf8");
+      const bar = tabBar(html);
+      assert.match(
+        bar,
+        /<a href="\/work\/projects\/"[^>]*>Projects<\/a>/,
+        `${relative(root, file)} links to Projects`,
+      );
+      assert.match(
+        bar,
+        /<a href="\/work\/career\/"[^>]*>Career<\/a>/,
+        `${relative(root, file)} links to Career`,
+      );
+      assert.deepEqual(
+        currentTabs(html),
+        [current],
+        `${relative(root, file)} marks only ${current} as current`,
       );
     }
-    assert.doesNotMatch(
-      block,
-      /<details[^>]*\bopen\b/,
-      `${section} starts closed`,
+
+    // The filters are each side's own: projects filter by category, the career
+    // record filters by section, and neither borrows the other's.
+    const career = readFileSync(
+      join(output, "work", "career", "index.html"),
+      "utf8",
     );
-  }
+    assert.doesNotMatch(
+      career,
+      /<nav aria-label="Categories"/,
+      "category filters stay on the Projects side",
+    );
+    assert.deepEqual(filterLabels(career), [
+      "All",
+      "Experience",
+      "Volunteering",
+      "Education",
+      "Skills",
+    ]);
 
-  assert.ok(experience.length > 0, "experience is rendered");
+    const projects = readFileSync(cataloguePage(output), "utf8");
+    assert.deepEqual(filterLabels(projects), [
+      "All",
+      "Games",
+      "Sound",
+      "Hardware",
+      "Software",
+      "Articles",
+    ]);
+  });
 
-  const skills = careerSection(career, "skills");
-  const groups = [...skills.matchAll(/<details class="career-disclosure">/g)]
-    .length;
-  const lists = [
-    ...skills.matchAll(/<ul class="skill-list">([\s\S]*?)<\/ul>/g),
-  ];
-  assert.equal(lists.length, groups, "every skill group carries its own list");
-  for (const [, list] of lists) {
-    assert.match(list, /<li>[^<]+<\/li>/, "each skill is its own list item");
-  }
+  test("each career filter marks its own section, and All marks every one", () => {
+    const all = readFileSync(
+      join(output, "work", "career", "index.html"),
+      "utf8",
+    );
+    assert.deepEqual(careerHeadings(all), [
+      "Experience",
+      "Volunteering",
+      "Education",
+      "Skills",
+    ]);
 
-  assert.doesNotMatch(career, /portrait/, "the career page has no photo");
-  assert.doesNotMatch(
-    career,
-    /<(?:picture|svg)\b/i,
-    "the career page has no image",
-  );
-  const images = [...career.matchAll(/<img\b[^>]*>/g)].map(([tag]) => tag);
-  assert.deepEqual(
-    images.filter((tag) => !/class="sky-poster"/.test(tag)),
-    [],
-    "the only image is the sky's no-JavaScript poster",
-  );
-  assert.doesNotMatch(
-    career,
-    /type="checkbox"/,
-    "the career page has no selector",
-  );
-  assert.doesNotMatch(
-    career,
-    /name="include"/,
-    "the career page has no query selection",
-  );
-});
+    for (const section of CAREER_SECTIONS) {
+      const page = readFileSync(
+        join(output, "work", "career", section, "index.html"),
+        "utf8",
+      );
+      const label = section[0].toUpperCase() + section.slice(1);
+      assert.match(
+        page,
+        new RegExp(`<h1>${label}</h1>`),
+        `/work/career/${section}/ is titled ${label}`,
+      );
+      assert.deepEqual(
+        careerHeadings(page),
+        [],
+        `/work/career/${section}/ does not repeat its own name above the disclosures`,
+      );
+      assert.doesNotMatch(
+        page,
+        /career-section-ruled/,
+        `/work/career/${section}/ repeats neither its heading nor the rule under it`,
+      );
+      assert.deepEqual(
+        currentFilters(page),
+        [`/work/career/${section}/`],
+        `/work/career/${section}/ marks only its own filter`,
+      );
+    }
 
-test("print leaves paper, hides the tab bar and keeps roles apart", () => {
-  const print = siteCss.slice(siteCss.indexOf("@media print"));
-  assert.match(
-    print,
-    /\.sky,\s*\.tab-bar,\s*\.site-header,\s*\.site-footer\s*\{[^}]*display:\s*none/s,
-    "print hides the sky, the site chrome and the tab bar",
-  );
-  assert.match(print, /\.career-disclosure[^{]*\{[^}]*break-inside:\s*avoid/s);
-  assert.match(
-    print,
-    /\.career-disclosure \+ \.career-disclosure\s*\{\s*margin-top:\s*0\.5rem/,
-  );
-  assert.match(
-    print,
-    /details::details-content\s*\{\s*content-visibility:\s*visible/,
-    "print opens closed disclosures",
-  );
-  assert.match(print, /details > \*:not\(summary\)\s*\{\s*display:\s*block/);
-  assert.match(print, /@page\s*\{[^}]*size:\s*letter/s);
+    assert.deepEqual(
+      currentFilters(all),
+      ["/work/career/"],
+      "the whole record marks All as current",
+    );
+  });
+
+  test("the page header marks the current section, and current links stay ink", () => {
+    /** @type {Array<[string, string[]]>} */
+    const routes = [
+      [join(output, "index.html"), ["/"]],
+      [join(output, "404.html"), []],
+      [cataloguePage(output), ["/work/projects/"]],
+      [join(output, "work", "career", "index.html"), ["/work/projects/"]],
+      .../** @type {Array<[string, string[]]>} */ (
+        CAREER_SECTIONS.map((section) => [
+          join(output, "work", "career", section, "index.html"),
+          ["/work/projects/"],
+        ])
+      ),
+      .../** @type {Array<[string, string[]]>} */ (
+        ["games", "sound", "hardware", "software", "articles"].map(
+          (category) => [
+            join(output, "work", category, "index.html"),
+            ["/work/projects/"],
+          ],
+        )
+      ),
+      [
+        join(output, "projects", "example-project", "index.html"),
+        ["/work/projects/"],
+      ],
+      [join(output, "about", "index.html"), ["/about/"]],
+      [join(output, "now", "index.html"), ["/now/"]],
+    ];
+
+    for (const [file, current] of routes) {
+      const html = readFileSync(file, "utf8");
+      assert.deepEqual(
+        currentNavLinks(html),
+        current,
+        `${relative(root, file)} marks only its section as current`,
+      );
+    }
+
+    const rules = [
+      /\.site-header a\[aria-current="page"\][^{]*\{[^}]*color:\s*var\(--ink\)/s,
+      /\.tab-bar a\[aria-current="page"\]\s*\{[^}]*color:\s*var\(--ink\)/s,
+    ];
+    for (const rule of rules) {
+      assert.match(
+        siteCss,
+        rule,
+        "selected links are the plain ink colour, not a bright accent",
+      );
+    }
+
+    // The header rests in the accent and answers hover in ink, so the one ink
+    // link is the section the reader is on.
+    assert.match(
+      siteCss,
+      /\.site-header a,[^{]*\{[^}]*color:\s*var\(--accent\)/s,
+      "header links rest in the accent colour",
+    );
+    assert.match(
+      siteCss,
+      /\.site-header a:hover,[^{]*\{[^}]*color:\s*var\(--ink\)/s,
+      "header links answer hover in ink",
+    );
+    assert.match(
+      siteCss,
+      /\na:hover\s*\{[^}]*color:\s*var\(--ink\)/s,
+      "every link answers hover in ink, the way the nav does",
+    );
+  });
+
+  test("/work/career is a normal-shell career page with one heading and only the narrow record", () => {
+    const career = readFileSync(
+      join(output, "work", "career", "index.html"),
+      "utf8",
+    );
+
+    assert.equal(
+      (career.match(/<h1\b/g) ?? []).length,
+      1,
+      "the career page has one heading",
+    );
+    assert.match(career, /<h1>Career<\/h1>/);
+    assert.match(career, /<canvas class="sky-canvas"><\/canvas>/);
+    assert.match(
+      career,
+      /<script type="module" src="\/assets\/sky\.js"><\/script>/,
+    );
+    assert.match(
+      career,
+      /<script type="module" src="\/assets\/nav\.js"><\/script>/,
+    );
+
+    const headings = [
+      ...career.matchAll(/<h2 id="career-[^"]+">([^<]+)<\/h2>/g),
+    ].map(([, text]) => text);
+    assert.deepEqual(headings, [
+      "Experience",
+      "Volunteering",
+      "Education",
+      "Skills",
+    ]);
+
+    const experience = careerSection(career, "experience");
+    for (const section of ["experience", "volunteering", "education"]) {
+      const block = careerSection(career, section);
+      const disclosures = [
+        ...block.matchAll(
+          /<details class="career-disclosure">([\s\S]*?)<\/details>/g,
+        ),
+      ].map(([, body]) => body);
+
+      assert.ok(disclosures.length > 0, `${section} carries its disclosures`);
+      for (const disclosure of disclosures) {
+        const summary = disclosure.match(/<summary>([^<]+)<\/summary>/)?.[1];
+        assert.ok(
+          summary?.includes(" - "),
+          `${section} summarises each entry as title, then organization`,
+        );
+      }
+      assert.doesNotMatch(
+        block,
+        /<details[^>]*\bopen\b/,
+        `${section} starts closed`,
+      );
+    }
+
+    assert.ok(experience.length > 0, "experience is rendered");
+
+    const skills = careerSection(career, "skills");
+    const groups = [...skills.matchAll(/<details class="career-disclosure">/g)]
+      .length;
+    const lists = [
+      ...skills.matchAll(/<ul class="skill-list">([\s\S]*?)<\/ul>/g),
+    ];
+    assert.equal(
+      lists.length,
+      groups,
+      "every skill group carries its own list",
+    );
+    for (const [, list] of lists) {
+      assert.match(list, /<li>[^<]+<\/li>/, "each skill is its own list item");
+    }
+
+    assert.doesNotMatch(career, /portrait/, "the career page has no photo");
+    assert.doesNotMatch(
+      career,
+      /<(?:picture|svg)\b/i,
+      "the career page has no image",
+    );
+    const images = [...career.matchAll(/<img\b[^>]*>/g)].map(([tag]) => tag);
+    assert.deepEqual(
+      images.filter((tag) => !/class="sky-poster"/.test(tag)),
+      [],
+      "the only image is the sky's no-JavaScript poster",
+    );
+    assert.doesNotMatch(
+      career,
+      /type="checkbox"/,
+      "the career page has no selector",
+    );
+    assert.doesNotMatch(
+      career,
+      /name="include"/,
+      "the career page has no query selection",
+    );
+  });
+
+  test("print leaves paper, hides the tab bar and keeps roles apart", () => {
+    const print = siteCss.slice(siteCss.indexOf("@media print"));
+    assert.match(
+      print,
+      /\.sky,\s*\.tab-bar,\s*\.site-header,\s*\.site-footer\s*\{[^}]*display:\s*none/s,
+      "print hides the sky, the site chrome and the tab bar",
+    );
+    assert.match(
+      print,
+      /\.career-disclosure[^{]*\{[^}]*break-inside:\s*avoid/s,
+    );
+    assert.match(
+      print,
+      /\.career-disclosure \+ \.career-disclosure\s*\{\s*margin-top:\s*0\.5rem/,
+    );
+    assert.match(
+      print,
+      /details::details-content\s*\{\s*content-visibility:\s*visible/,
+      "print opens closed disclosures",
+    );
+    assert.match(print, /details > \*:not\(summary\)\s*\{\s*display:\s*block/);
+    assert.match(print, /@page\s*\{[^}]*size:\s*letter/s);
+  });
 });

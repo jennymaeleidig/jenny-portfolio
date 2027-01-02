@@ -1,5 +1,5 @@
 // The palette strip: stored choice, boot script and the DOM half of the switch
-import { test } from "node:test";
+import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +19,6 @@ import { NOTCH_COUNT, TURN_MS } from "../assets/wheel-core.mjs";
 import { FakeElement, FakeEvent, createBrowserEnv } from "./support/dom.mjs";
 import { root, sharedSite } from "./support/site.mjs";
 
-const { output, siteCss } = await sharedSite();
 const shell = readFileSync(join(root, "layouts", "shell.sh"), "utf8");
 
 const LIGHT_PALETTE = [
@@ -154,17 +153,6 @@ test("the shell boot script carries the same key and dark token", () => {
     /document\.documentElement\.dataset\.theme = "\$theme_dark"/,
     "the boot script applies the dark token before paint",
   );
-});
-
-test("the home page starts light and leaves the choice to the boot script", () => {
-  const home = readFileSync(join(output, "index.html"), "utf8");
-
-  assert.doesNotMatch(
-    home,
-    /<html[^>]*\bdata-theme=/,
-    "the markup does not preselect a theme",
-  );
-  assert.match(home, /<meta name="color-scheme" content="light">/);
 });
 
 test("the strip syncs every control from the active theme", () => {
@@ -482,25 +470,6 @@ test("the wheel viewport is hidden from assistive technology", () => {
   assert.equal(viewport.getAttribute("aria-hidden"), "true");
   assert.equal(viewport.getAttribute("data-preset"), null);
   assert.equal(strips[0].button.getAttribute("data-preset"), null);
-});
-
-test("the theme does not follow the system preference", () => {
-  for (const [name, source] of [
-    ["site.css", siteCss],
-    ["shell.sh", shell],
-  ]) {
-    assert.doesNotMatch(source, /prefers-color-scheme/, `${name} stays manual`);
-  }
-
-  const { env, strips } = setupTheme();
-  env.document.dispatchEvent(
-    new FakeEvent("click", { target: strips[0].button }),
-  );
-  assert.equal(
-    env.matchMediaCalls.some((query) => query.includes("prefers-color-scheme")),
-    false,
-    "the theme controller never queries prefers-color-scheme",
-  );
 });
 
 test("the wheel reads declared palettes, not the fading page", () => {
@@ -928,4 +897,49 @@ test("paintWheel composites the hairline bleed with scaleX and never writes --bl
       "zero-width strip falls back to scaleX(1.00000)",
     );
   }
+});
+
+describe("built site", () => {
+  let output;
+  let siteCss;
+
+  before(async () => {
+    ({ output, siteCss } = await sharedSite());
+  });
+
+  test("the home page starts light and leaves the choice to the boot script", () => {
+    const home = readFileSync(join(output, "index.html"), "utf8");
+
+    assert.doesNotMatch(
+      home,
+      /<html[^>]*\bdata-theme=/,
+      "the markup does not preselect a theme",
+    );
+    assert.match(home, /<meta name="color-scheme" content="light">/);
+  });
+
+  test("the theme does not follow the system preference", () => {
+    for (const [name, source] of [
+      ["site.css", siteCss],
+      ["shell.sh", shell],
+    ]) {
+      assert.doesNotMatch(
+        source,
+        /prefers-color-scheme/,
+        `${name} stays manual`,
+      );
+    }
+
+    const { env, strips } = setupTheme();
+    env.document.dispatchEvent(
+      new FakeEvent("click", { target: strips[0].button }),
+    );
+    assert.equal(
+      env.matchMediaCalls.some((query) =>
+        query.includes("prefers-color-scheme"),
+      ),
+      false,
+      "the theme controller never queries prefers-color-scheme",
+    );
+  });
 });

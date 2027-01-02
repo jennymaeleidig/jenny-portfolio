@@ -1,0 +1,40 @@
+name: Verify site
+description: Set up Node, install dependencies, check formatting and linting, build, smoke test, and test the site.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .node-version
+        cache: npm
+
+    - name: Install Node dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Install system dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmark-gfm shellcheck
+
+    - name: Check formatting
+      shell: bash
+      run: npm run format:check
+
+    - name: Lint
+      shell: bash
+      run: npm run lint
+
+    - name: Build
+      shell: bash
+      run: npm run build
+
+    - name: Smoke test production build
+      shell: bash
+      run: npm run smoke
+
+    - name: Test
+      shell: bash
+      run: npm test
