@@ -77,17 +77,37 @@ vocabulary_words() {
   done
 }
 
+# Load and validate a domain's vocabulary words into a Bash 3.2 variable cache,
+# keyed by sanitized domain name and invalidated if vocabulary_dir changes.
+_vocabulary_load_words() {
+  local domain=$1
+  local key=${domain//[^A-Za-z0-9_]/_}
+  local dir_var="_vocab_words_dir_${key}"
+  local words_var="_vocab_words_${key}"
+
+  if [[ ${!dir_var:-} == "$vocabulary_dir" && -n ${!words_var:-} ]]; then
+    return 0
+  fi
+
+  _vocabulary_read "$domain" || return 1
+
+  local i count=${#_vocab_words[@]} words=$'\n'
+  for ((i = 0; i < count; i++)); do
+    words+="${_vocab_words[i]}"$'\n'
+  done
+
+  printf -v "$words_var" '%s' "$words"
+  printf -v "$dir_var" '%s' "$vocabulary_dir"
+}
+
 # Whether a word belongs to a domain.
 vocabulary_has() {
-  _vocabulary_read "$1" || return 1
-  local target=$2
-  local i count=${#_vocab_words[@]}
-  for ((i = 0; i < count; i++)); do
-    if [[ ${_vocab_words[i]} == "$target" ]]; then
-      return 0
-    fi
-  done
-  return 1
+  local domain=$1 word=$2
+  _vocabulary_load_words "$domain" || return 1
+  local key=${domain//[^A-Za-z0-9_]/_}
+  local words_var="_vocab_words_${key}"
+  local cached=${!words_var}
+  [[ -n $word && $word != *$'\n'* && $cached == *$'\n'"$word"$'\n'* ]]
 }
 
 # The label for a word in a domain; empty when the word is not there.
@@ -108,16 +128,8 @@ vocabulary_label() {
 # sidecar is sourced; single quotes stop every expansion. A quote inside is
 # written as the usual close/escape/reopen sequence.
 shell_quote() {
-  local text=$1 out="'" c i
-  for ((i = 0; i < ${#text}; i++)); do
-    c=${text:i:1}
-    if [[ $c == "'" ]]; then
-      out+="'\\''"
-    else
-      out+=$c
-    fi
-  done
-  printf "%s'" "$out"
+  local q="'" rep="'\\''"
+  printf "'%s'" "${1//$q/$rep}"
 }
 
 # Escape HTML/XML text without spawning sed. Unquoted \& in the replacement
@@ -155,7 +167,9 @@ is_http_url() {
 # Match the ASCII control-character rule enforced by frontmatter.sh
 # ([\001-\037\177], which includes \t, \n, \r, and the \037 record separator).
 has_control_chars() {
-  VAL=$1 LC_ALL=C awk 'BEGIN { exit (ENVIRON["VAL"] ~ /[\001-\037\177]/ ? 0 : 1) }'
+  # shellcheck disable=SC2034 # LC_ALL scopes [[:cntrl:]] to ASCII [\001-\037\177]
+  local LC_ALL=C
+  [[ $1 == *[[:cntrl:]]* ]]
 }
 
 # Resolve a path canonically (following symlinks) without requiring GNU realpath.
