@@ -5,6 +5,7 @@
  * its resize and navigation updates can be tested directly.
  */
 
+// Mirrors the surviving narrow-screen stacked CSS in assets/site.css.
 const NARROW_QUERY = "(max-width: 560px)";
 const TOGGLE_MIN_WIDTH = 24;
 const REM_FALLBACK = 16;
@@ -56,8 +57,11 @@ export function createLayoutController({
 
   function stripWidth(strip) {
     if (!strip) return 0;
-    const squares = [...strip.childNodes].filter(
-      (child) => !child.classList.contains("wheel-viewport"),
+    const children = strip.children
+      ? [...strip.children]
+      : [...strip.childNodes].filter((child) => child?.classList);
+    const squares = children.filter(
+      (child) => !child.classList?.contains("wheel-viewport"),
     );
     if (squares.length === 0) return strip.getBoundingClientRect().width;
     return squares.reduce(
@@ -72,14 +76,9 @@ export function createLayoutController({
     if (!regionWidth) return false;
 
     const strip = region.querySelector(".palette-strip");
-    const toggle = region.querySelector(".sky-toggle");
     const rootStyle = styleOf(document.documentElement);
     const rem = px(rootStyle, "fontSize", REM_FALLBACK) || REM_FALLBACK;
-    const toggleWidth = Math.max(
-      toggle ? toggle.getBoundingClientRect().width : 0,
-      TOGGLE_MIN_WIDTH,
-    );
-    const available = regionWidth - stripWidth(strip) - toggleWidth - rem;
+    const available = regionWidth - stripWidth(strip) - TOGGLE_MIN_WIDTH - rem;
 
     const pieces = textElements(region);
     if (pieces.length === 0) return false;

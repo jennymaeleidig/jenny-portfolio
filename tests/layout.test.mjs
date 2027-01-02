@@ -43,16 +43,20 @@ function makeToggle() {
   return toggle;
 }
 
-function makeHeader(regionWidth = 600) {
-  const header = makeRegion("header", "site-header");
-  header._rect = rect(regionWidth);
+function makeNav() {
   const nav = new FakeElement("nav");
   for (let index = 0; index < 4; index += 1) {
     const link = new FakeElement("a");
     link._rect = rect(40);
     nav.append(link);
   }
-  header.append(nav, makeToggle(), makeStrip());
+  return nav;
+}
+
+function makeHeader(regionWidth = 600) {
+  const header = makeRegion("header", "site-header");
+  header._rect = rect(regionWidth);
+  header.append(makeNav(), makeToggle(), makeStrip());
   return header;
 }
 
@@ -116,9 +120,9 @@ function mount({ header, footer, narrow = false } = {}) {
     removeEventListener() {},
   };
 
-  const getComputedStyle = (element) => ({
+  const getComputedStyle = () => ({
     fontSize: "16px",
-    columnGap: element.tagName === "NAV" ? "16px" : "16px",
+    columnGap: "16px",
   });
 
   const controller = createLayoutController({
@@ -174,7 +178,7 @@ test("the narrow breakpoint layout marks both regions stacked", () => {
   env.controller.destroy();
 });
 
-test("a resize remeasures only the region that changed", () => {
+test("a resize flips only the region whose width crossed the threshold", () => {
   const env = mount();
   env.header._rect = rect(300);
   env.resize();
@@ -188,13 +192,7 @@ test("a resize remeasures only the region that changed", () => {
 
 test("a client-side navigation header swap is re-observed", () => {
   const env = mount({ narrow: false });
-  const nav = new FakeElement("nav");
-  for (let index = 0; index < 4; index += 1) {
-    const link = new FakeElement("a");
-    link._rect = rect(40);
-    nav.append(link);
-  }
-  env.header.replaceChildren(nav, makeToggle(), makeStrip());
+  env.header.replaceChildren(makeNav(), makeToggle(), makeStrip());
   env.header._rect = rect(300);
   env.document.dispatchEvent(new FakeEvent("sky-sync"));
   assert.equal(env.header.hasAttribute("data-stacked"), true);
@@ -251,4 +249,17 @@ test("stacked regions move the toggle between the text and palette band, centere
     /\.site-footer\[data-stacked\] \.sky-toggle\s*\{[^}]*order:\s*-1[^}]*flex:\s*0 0 100%[^}]*margin-left:\s*0/s,
     "footer toggle takes its own centered row between the strip and the text",
   );
+});
+
+test("a footer whose stacked toggle spans the row still unstacks when widened", () => {
+  const footer = makeFooter(300);
+  const env = mount({ footer });
+  assert.equal(env.footer.hasAttribute("data-stacked"), true);
+  // Once stacked, CSS makes the footer toggle full-width; that must not feed
+  // back into the measurement and trap the footer stacked forever.
+  env.footer.querySelector(".sky-toggle")._rect = rect(300);
+  env.footer._rect = rect(700);
+  env.resize();
+  assert.equal(env.footer.hasAttribute("data-stacked"), false);
+  env.controller.destroy();
 });

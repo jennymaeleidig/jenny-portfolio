@@ -961,7 +961,6 @@ main > :last-child > :last-child {
 
 .site-footer[data-stacked] {
   justify-content: space-between;
-  gap: 1ch;
   padding-left: 0;
 }
 
