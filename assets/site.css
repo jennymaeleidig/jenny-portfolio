@@ -970,6 +970,7 @@ main > :last-child > :last-child {
 
 .site-footer[data-stacked] {
   justify-content: space-between;
+  row-gap: 0;
   padding-left: 0;
 }
 
@@ -1015,8 +1016,8 @@ main > :last-child > :last-child {
   margin-bottom: calc(var(--line-height) / 6 - 3px);
 }
 
-.site-header[data-stacked] .sky-toggle-row .sky-toggle,
-.site-footer[data-stacked] .sky-toggle-row .sky-toggle {
+.site-header[data-stacked] .sky-toggle-row .sky-toggle:not([hidden]),
+.site-footer[data-stacked] .sky-toggle-row .sky-toggle:not([hidden]) {
   position: relative;
   inset: auto;
   display: inline-flex;

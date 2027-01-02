@@ -212,10 +212,21 @@ test("the shell renders six synced toggles in a row wrapper for each region", ()
   const out = execFileSync(
     "/bin/bash",
     ["-c", 'source "$1"; sky_toggle', "_", join(root, "layouts", "shell.sh")],
-    { env: { ...process.env, SITE_ROOT: root }, encoding: "utf8" },
+    {
+      env: {
+        ...process.env,
+        SITE_ROOT: root,
+        IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+      },
+      encoding: "utf8",
+    },
   );
   assert.match(out, /^<span class="sky-toggle-row">/);
   assert.equal((out.match(/class="sky-toggle"/g) ?? []).length, 6);
+  assert.equal(
+    (out.match(/aria-hidden="true" tabindex="-1"/g) ?? []).length,
+    5,
+  );
   assert.match(out, /<\/span>$/);
 });
 
@@ -233,7 +244,7 @@ test("stacked regions show all six toggles in a centered row between text and pa
   );
   assert.match(
     css,
-    /\.site-footer\[data-stacked\]\s*\{[^}]*padding-left:\s*0/s,
+    /\.site-footer\[data-stacked\]\s*\{[^}]*row-gap:\s*0[^}]*padding-left:\s*0/s,
     "stacked footer clears the strip's reserved gutter",
   );
   assert.match(
@@ -263,7 +274,7 @@ test("stacked regions show all six toggles in a centered row between text and pa
   );
   assert.match(
     css,
-    /\.site-header\[data-stacked\] \.sky-toggle-row \.sky-toggle,\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row \.sky-toggle\s*\{[^}]*position:\s*relative[^}]*inset:\s*auto[^}]*align-self:\s*center/s,
+    /\.site-header\[data-stacked\] \.sky-toggle-row \.sky-toggle:not\(\[hidden\]\),\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row \.sky-toggle:not\(\[hidden\]\)\s*\{[^}]*position:\s*relative[^}]*inset:\s*auto[^}]*display:\s*inline-flex[^}]*align-self:\s*center/s,
     "stacked toggles sit in the row rather than at the desktop coordinates",
   );
 });

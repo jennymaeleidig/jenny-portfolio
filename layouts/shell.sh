@@ -226,8 +226,9 @@ palette_strip() {
 sky_toggle() {
   local _
   printf '<span class="sky-toggle-row">'
-  for _ in 1 2 3 4 5 6; do
-    printf '<button class="sky-toggle" type="button" aria-pressed="false" aria-label="Pause sky animation" title="Pause sky animation" hidden><span class="sky-toggle-icon" aria-hidden="true"></span></button>'
+  printf '<button class="sky-toggle" type="button" aria-pressed="false" aria-label="Pause sky animation" title="Pause sky animation" hidden><span class="sky-toggle-icon" aria-hidden="true"></span></button>'
+  for _ in 2 3 4 5 6; do
+    printf '<button class="sky-toggle" type="button" aria-pressed="false" aria-label="Pause sky animation" title="Pause sky animation" aria-hidden="true" tabindex="-1" hidden><span class="sky-toggle-icon" aria-hidden="true"></span></button>'
   done
   printf '</span>'
 }
