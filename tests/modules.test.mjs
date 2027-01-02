@@ -1920,14 +1920,17 @@ test("page_open emits standard /assets/ links even when ASSET_BASE or STYLESHEET
 
 test("a page head emits modulepreload links under /assets/ for the shared static modules only", (t) => {
   const expected = [
+    "nav-controller.mjs",
     "nav.js",
     "sky-birds.mjs",
     "sky-config.mjs",
+    "sky-controller.mjs",
     "sky-core.mjs",
     "sky-field.mjs",
     "sky-stars.mjs",
     "sky-tone.mjs",
     "sky.js",
+    "theme-controller.mjs",
     "theme-core.mjs",
     "theme.js",
     "wheel-core.mjs",

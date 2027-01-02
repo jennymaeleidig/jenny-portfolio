@@ -137,6 +137,9 @@ EOF
     <link rel="modulepreload" href="/assets/sky.js">
     <link rel="modulepreload" href="/assets/theme.js">
     <link rel="modulepreload" href="/assets/nav.js">
+    <link rel="modulepreload" href="/assets/sky-controller.mjs">
+    <link rel="modulepreload" href="/assets/theme-controller.mjs">
+    <link rel="modulepreload" href="/assets/nav-controller.mjs">
     <link rel="modulepreload" href="/assets/sky-core.mjs">
     <link rel="modulepreload" href="/assets/theme-core.mjs">
     <link rel="modulepreload" href="/assets/wheel-core.mjs">

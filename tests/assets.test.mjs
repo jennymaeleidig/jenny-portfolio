@@ -7,6 +7,8 @@ import { join, relative } from "node:path";
 import { DARK, LIGHT } from "../assets/theme-core.mjs";
 import { PERSPECTIVE } from "../assets/wheel-core.mjs";
 import { TRANSITION_MS } from "../assets/sky-core.mjs";
+import { createSkyController } from "../assets/sky-controller.mjs";
+import { FakeElement, FakeEvent, createBrowserEnv } from "./support/dom.mjs";
 import {
   POSTER,
   NOTCH_TOKENS,
@@ -20,6 +22,72 @@ import {
   walk,
   withTempDir,
 } from "./support/site.mjs";
+
+async function setupSky({
+  levers = false,
+  reducedMotion = false,
+  dark = false,
+  has2dContext = true,
+  createWebglRenderer = () => null,
+  createCpuRenderer = null,
+  createScene = null,
+  createBirdLayer = null,
+} = {}) {
+  const env = createBrowserEnv({ reducedMotion });
+  if (dark) env.document.documentElement.dataset.theme = DARK;
+  if (levers) env.document.body.setAttribute("data-sky-levers", "");
+
+  const sky = new FakeElement("div", { className: "sky" });
+  const canvas = new FakeElement("canvas", {
+    className: "sky-canvas",
+    getContext: (type) => {
+      if (type === "2d" && has2dContext) {
+        return {
+          createImageData: (w, h) => ({
+            data: new Uint8ClampedArray(w * h * 4),
+          }),
+          putImageData: () => {},
+        };
+      }
+      return null;
+    },
+  });
+  sky.append(canvas);
+  env.document.body.append(sky);
+
+  const globalTarget = {};
+  const scenes = [];
+  const renders = [];
+  const makeFakeRenderer = (name) => ({
+    name,
+    setScene(scene) {
+      scenes.push(scene);
+    },
+    render(state) {
+      renders.push(state);
+    },
+  });
+
+  const controller = await createSkyController({
+    document: env.document,
+    window: env.window,
+    globalTarget,
+    performance: env.window.performance,
+    requestAnimationFrame: env.window.requestAnimationFrame,
+    cancelAnimationFrame: env.window.cancelAnimationFrame,
+    setTimeout: env.window.setTimeout,
+    clearTimeout: env.window.clearTimeout,
+    IntersectionObserver: env.window.IntersectionObserver,
+    Event: FakeEvent,
+    randomSeed: () => 42,
+    createWebglRenderer,
+    createCpuRenderer: createCpuRenderer ?? (() => makeFakeRenderer("cpu")),
+    ...(createScene ? { createScene } : {}),
+    ...(createBirdLayer ? { createBirdLayer } : {}),
+  });
+
+  return { env, sky, canvas, globalTarget, scenes, renders, controller };
+}
 
 test("a SKY_LEVERS=1 build carries the levers on every page", (t) => {
   const dist = withTempDir(t, "portfolio-levers-");
@@ -93,18 +161,163 @@ test("a SKY_LEVERS=1 build carries the levers on every page", (t) => {
   // bird layer alone: no scene, field, star or canvas reallocation.
   assert.match(levers, /birds: true/);
   assert.match(levers, /controller\.rebuildBirds\(\)/);
+});
 
-  const sky = readFileSync(join(dist, "assets", "sky.js"), "utf8");
-  const start = sky.indexOf("function rebuildBirds()");
-  assert.ok(start >= 0, "the sky publishes a bird-only rebuild");
-  const body = sky.slice(start, sky.indexOf("function stop()", start));
-  assert.match(body, /rebuildSceneBirds\(/);
-  assert.doesNotMatch(
-    body,
-    /createScene|createField|createStarLayer|image\s*=|pixels\s*=|field\s*=|starLayer\s*=|offsetY\s*=/,
-    "a bird rebuild touches nothing but the bird layer",
+test("rebuildBirds updates only birdLayer without rebuilding field or starLayer", async () => {
+  let sceneCalls = 0;
+  let birdCalls = 0;
+  const field = { id: "field" };
+  const starLayer = { id: "stars" };
+  const initialBirds = { id: "birds-1" };
+  const updatedBirds = { id: "birds-2" };
+
+  const { scenes, renders, controller } = await setupSky({
+    levers: true,
+    createScene: () => {
+      sceneCalls += 1;
+      return { field, starLayer, birdLayer: initialBirds, offsetY: 0 };
+    },
+    createBirdLayer: () => {
+      birdCalls += 1;
+      return updatedBirds;
+    },
+  });
+
+  assert.equal(sceneCalls, 1);
+  assert.equal(scenes.length, 1);
+  const rendersBefore = renders.length;
+
+  controller.rebuildBirds();
+
+  assert.equal(sceneCalls, 1, "createScene is not called again");
+  assert.equal(birdCalls, 1, "createBirdLayer is called once");
+  assert.equal(
+    scenes.length,
+    2,
+    "renderer.setScene receives the updated scene",
   );
-  assert.match(sky, /rebuildBirds[,:]/);
+  assert.equal(scenes[1].field, field, "field keeps its identity");
+  assert.equal(scenes[1].starLayer, starLayer, "starLayer keeps its identity");
+  assert.equal(scenes[1].birdLayer, updatedBirds, "birdLayer is replaced");
+  assert.equal(renders.length, rendersBefore + 1, "sky redraws after rebuild");
+});
+
+test("resize skips unchanged layouts, forces rebuild on restore/levers, and passes pannable", async () => {
+  const prodOptions = [];
+  const prod = await setupSky({
+    levers: false,
+    createScene: (opts) => {
+      prodOptions.push(opts);
+      return {
+        field: { cols: opts.cols, rows: opts.rows },
+        starLayer: {},
+        birdLayer: {},
+        offsetY: 0,
+      };
+    },
+  });
+
+  assert.equal(prodOptions.length, 1);
+  assert.equal(prodOptions[0].pannable, false);
+
+  // Calling resize with unchanged dimensions is a no-op.
+  prod.controller.resize();
+  assert.equal(
+    prodOptions.length,
+    1,
+    "unchanged layout does not rebuild the scene",
+  );
+
+  // webglcontextrestored forces a rebuild even when dimensions are unchanged.
+  prod.canvas.dispatchEvent(new FakeEvent("webglcontextrestored"));
+  assert.equal(
+    prodOptions.length,
+    2,
+    "webglcontextrestored forces a scene rebuild",
+  );
+  prod.controller.destroy();
+
+  const devOptions = [];
+  const dev = await setupSky({
+    levers: true,
+    createScene: (opts) => {
+      devOptions.push(opts);
+      return {
+        field: { cols: opts.cols, rows: opts.rows },
+        starLayer: {},
+        birdLayer: {},
+        offsetY: 0,
+      };
+    },
+  });
+
+  assert.equal(devOptions.length, 1);
+  assert.equal(devOptions[0].pannable, true);
+
+  // skyLevers.rebuild forces a rebuild even when dimensions are unchanged.
+  dev.globalTarget.skyLevers.rebuild();
+  assert.equal(
+    devOptions.length,
+    2,
+    "skyLevers.rebuild forces a scene rebuild",
+  );
+  dev.controller.destroy();
+});
+
+test("WebGL shader or setScene errors fall back to the 2D CPU renderer or sky--fallback", async () => {
+  // 1. Throwing createWebglRenderer falls back to 2D CPU renderer when available.
+  const cpuFallback = await setupSky({
+    createWebglRenderer: () => {
+      throw new Error("shader compile error");
+    },
+    has2dContext: true,
+  });
+  assert.notEqual(cpuFallback.controller, null);
+  assert.equal(cpuFallback.controller.rendererKind, "cpu");
+  assert.equal(cpuFallback.sky.classList.contains("sky--fallback"), false);
+  assert.equal(cpuFallback.scenes.length, 1);
+
+  // 2. Throwing createWebglRenderer with no 2D context applies sky--fallback.
+  const noContextFallback = await setupSky({
+    createWebglRenderer: () => {
+      throw new Error("shader link error");
+    },
+    has2dContext: false,
+  });
+  assert.equal(noContextFallback.controller, null);
+  assert.equal(noContextFallback.sky.classList.contains("sky--fallback"), true);
+
+  // 3. Throwing WebGL renderer.setScene() falls back to 2D CPU renderer.
+  const setSceneCpuFallback = await setupSky({
+    createWebglRenderer: () => ({
+      setScene() {
+        throw new Error("WebGL shader upload failed");
+      },
+      render() {},
+    }),
+    has2dContext: true,
+  });
+  assert.notEqual(setSceneCpuFallback.controller, null);
+  assert.equal(setSceneCpuFallback.controller.rendererKind, "cpu");
+  assert.equal(
+    setSceneCpuFallback.sky.classList.contains("sky--fallback"),
+    false,
+  );
+  assert.equal(setSceneCpuFallback.scenes.length, 1);
+  assert.equal(setSceneCpuFallback.renders.length, 1);
+
+  // 4. Throwing WebGL renderer.setScene() with no 2D context applies sky--fallback.
+  const setSceneNoContext = await setupSky({
+    createWebglRenderer: () => ({
+      setScene() {
+        throw new Error("WebGL shader upload failed");
+      },
+      render() {},
+    }),
+    has2dContext: false,
+  });
+  assert.equal(setSceneNoContext.sky.classList.contains("sky--fallback"), true);
+  assert.equal(setSceneNoContext.env.pendingAnimationFrames(), 0);
 });
 
 test("the committed posters are static frames of the current sky", () => {
@@ -140,20 +353,46 @@ test("the committed posters are static frames of the current sky", () => {
   }
 });
 
-test("the sky starts its crossing on the wheel's clock", () => {
-  const sky = readFileSync(join(root, "assets", "sky.js"), "utf8");
-  const handler = sky.slice(sky.indexOf('addEventListener("themechange"'));
+test("the sky starts its crossing on the wheel's clock", async () => {
+  const { env, renders, controller } = await setupSky({ dark: false });
 
-  assert.match(
-    handler,
-    /requestAnimationFrame\(\(\) => \{\s*const startedAt = performance\.now\(\)/,
-    "the flight is stamped in a frame callback, not in the click handler",
+  // Initial render is light (mix = 0).
+  assert.equal(renders[renders.length - 1].mix, 0);
+
+  // Flip theme to dark and dispatch themechange at t = 10.
+  env.setTime(10);
+  env.document.documentElement.dataset.theme = DARK;
+  env.document.dispatchEvent(new FakeEvent("themechange"));
+
+  // Flight has not started yet; drawing at t = 40 still renders mix = 0.
+  env.setTime(40);
+  controller.draw(40);
+  assert.equal(
+    renders[renders.length - 1].mix,
+    0,
+    "the flight is not stamped synchronously in the event handler",
   );
-  assert.match(
-    handler,
-    /flight = \{ from: mixNow\(startedAt\), to: target, start: startedAt \}/,
-    "the flight starts where the frame callback found the mix",
+
+  // Flushing the rAF callback at t = 50 stamps startedAt = 50.
+  env.flushAnimationFrame(50);
+
+  // Drawing halfway through TRANSITION_MS interpolates between 0 and 1.
+  controller.draw(50 + TRANSITION_MS / 2);
+  const midMix = renders[renders.length - 1].mix;
+  assert.ok(
+    midMix > 0 && midMix < 1,
+    `halfway through the crossing mix is between 0 and 1 (got ${midMix})`,
   );
+
+  // Drawing at or after 50 + TRANSITION_MS reaches dark (mix = 1).
+  controller.draw(50 + TRANSITION_MS);
+  assert.equal(renders[renders.length - 1].mix, 1);
+
+  // Under reduced motion, themechange settles immediately without a flight.
+  env.motionQuery().setMatches(true);
+  delete env.document.documentElement.dataset.theme;
+  env.document.dispatchEvent(new FakeEvent("themechange"));
+  assert.equal(renders[renders.length - 1].mix, 0);
 });
 
 describe("built site", () => {
@@ -223,9 +462,8 @@ describe("built site", () => {
     }
   });
 
-  test("the sky's levers are development-only, never emitted", () => {
+  test("the sky's levers are development-only, never emitted", async () => {
     const home = readFileSync(join(output, "index.html"), "utf8");
-    const sky = readFileSync(join(output, "assets", "sky.js"), "utf8");
 
     assert.doesNotMatch(
       home,
@@ -237,10 +475,44 @@ describe("built site", () => {
       false,
       "the panel is not emitted without the flag",
     );
-    assert.match(
-      sky,
-      /document\.body\.hasAttribute\("data-sky-levers"\)/,
-      "the live config is published only when the build marks the body",
+
+    const prod = await setupSky({ levers: false });
+    assert.equal(
+      prod.globalTarget.skyLevers,
+      undefined,
+      "without data-sky-levers nothing is published globally",
+    );
+
+    let leversReadyEvents = 0;
+    const devEnv = createBrowserEnv();
+    devEnv.document.body.setAttribute("data-sky-levers", "");
+    devEnv.document.addEventListener("skyleversready", () => {
+      leversReadyEvents += 1;
+    });
+    const devSky = new FakeElement("div", { className: "sky" });
+    const devCanvas = new FakeElement("canvas", {
+      className: "sky-canvas",
+      getContext: (type) => (type === "2d" ? {} : null),
+    });
+    devSky.append(devCanvas);
+    devEnv.document.body.append(devSky);
+    const devGlobal = {};
+    await createSkyController({
+      document: devEnv.document,
+      window: devEnv.window,
+      globalTarget: devGlobal,
+      Event: FakeEvent,
+      randomSeed: () => 42,
+      createCpuRenderer: () => ({ setScene() {}, render() {} }),
+    });
+    assert.equal(typeof devGlobal.skyLevers?.rebuildBirds, "function");
+    assert.equal(typeof devGlobal.skyLevers?.redraw, "function");
+    assert.equal(typeof devGlobal.skyLevers?.rebuild, "function");
+    assert.equal(typeof devGlobal.skyLevers?.restart, "function");
+    assert.equal(
+      leversReadyEvents,
+      1,
+      "skyleversready is dispatched once when data-sky-levers is present",
     );
   });
 
@@ -272,7 +544,10 @@ describe("built site", () => {
   }
 
   test("every page preloads the shared static module graph and lazy-loads sky renderers", () => {
-    const skySource = readFileSync(join(root, "assets", "sky.js"), "utf8");
+    const skyControllerSource = readFileSync(
+      join(root, "assets", "sky-controller.mjs"),
+      "utf8",
+    );
     const skyStaticImports = staticLocalImports(join(root, "assets", "sky.js"));
     assert.equal(
       skyStaticImports.includes("sky-renderer.mjs"),
@@ -285,14 +560,14 @@ describe("built site", () => {
       "sky.js does not statically import sky-webgl.mjs",
     );
     assert.match(
-      skySource,
+      skyControllerSource,
       /import\("\.\/sky-webgl\.mjs"\)/,
-      "sky.js dynamically imports the WebGL renderer",
+      "sky-controller.mjs dynamically imports the WebGL renderer",
     );
     assert.match(
-      skySource,
+      skyControllerSource,
       /import\("\.\/sky-renderer\.mjs"\)/,
-      "sky.js dynamically imports the CPU renderer",
+      "sky-controller.mjs dynamically imports the CPU renderer",
     );
 
     const expectedGraph = entryModuleGraph(["sky.js", "theme.js", "nav.js"]);
