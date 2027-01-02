@@ -40,7 +40,7 @@ test("every page renders the hidden sky motion toggle in header and footer", () 
     "the toggle meets the 24px minimum target size",
   );
   assert.match(
-    readFileSync(join(root, "assets", "nav.js"), "utf8"),
+    readFileSync(join(root, "assets", "nav-controller.mjs"), "utf8"),
     /document\.dispatchEvent\(new Event\("sky-sync"\)\)/,
     "client-side navigation re-syncs the header sky toggle",
   );

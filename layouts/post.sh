@@ -3,10 +3,6 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "$SITE_ROOT/scripts/lib.sh"
-# shellcheck source=/dev/null
-source "$SITE_ROOT/scripts/routes.sh"
-# shellcheck source=/dev/null
 source "$SITE_ROOT/layouts/shell.sh"
 
 slug=${POST_URL#/post/}

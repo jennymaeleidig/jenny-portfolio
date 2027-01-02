@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { smokeDist } from "../scripts/smoke-dist.mjs";
+import { withTempDir } from "./support/site.mjs";
 
 function writeFile(base, rel, content) {
   const target = join(base, rel);
@@ -12,8 +12,8 @@ function writeFile(base, rel, content) {
   writeFileSync(target, content);
 }
 
-function validDist() {
-  const dir = mkdtempSync(join(tmpdir(), "smoke-dist-"));
+function validDist(t) {
+  const dir = withTempDir(t, "smoke-dist-");
   const routes = [
     ["index.html", "<html><body>home</body></html>"],
     ["work/projects/index.html", "<html><body>projects</body></html>"],
@@ -44,30 +44,30 @@ function validDist() {
   return dir;
 }
 
-test("smokeDist passes on a valid production dist tree", () => {
-  const dir = validDist();
+test("smokeDist passes on a valid production dist tree", (t) => {
+  const dir = validDist(t);
   const result = smokeDist(dir);
   assert.equal(result.ok, true);
   assert.equal(result.sitemapCount, 6);
   assert.deepEqual(result.errors, []);
 });
 
-test("smokeDist fails when a required route is missing or empty", () => {
-  const missingDir = validDist();
+test("smokeDist fails when a required route is missing or empty", (t) => {
+  const missingDir = validDist(t);
   rmSync(join(missingDir, "about", "index.html"));
   const missing = smokeDist(missingDir);
   assert.equal(missing.ok, false);
   assert.ok(missing.errors.some((e) => e.includes("/about/")));
 
-  const emptyDir = validDist();
+  const emptyDir = validDist(t);
   writeFile(emptyDir, "now/index.html", "");
   const empty = smokeDist(emptyDir);
   assert.equal(empty.ok, false);
   assert.ok(empty.errors.some((e) => e.includes("/now/")));
 });
 
-test("smokeDist fails when a required asset or 404.html is missing", () => {
-  const dir = validDist();
+test("smokeDist fails when a required asset or 404.html is missing", (t) => {
+  const dir = validDist(t);
   rmSync(join(dir, "assets", "sky-poster.png"));
   rmSync(join(dir, "404.html"));
   const result = smokeDist(dir);
@@ -76,16 +76,16 @@ test("smokeDist fails when a required asset or 404.html is missing", () => {
   assert.ok(result.errors.some((e) => e.includes("404.html")));
 });
 
-test("smokeDist fails when dev-only assets/sky-levers.mjs is present", () => {
-  const dir = validDist();
+test("smokeDist fails when dev-only assets/sky-levers.mjs is present", (t) => {
+  const dir = validDist(t);
   writeFile(dir, "assets/sky-levers.mjs", "export {};\n");
   const result = smokeDist(dir);
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((e) => e.includes("assets/sky-levers.mjs")));
 });
 
-test("smokeDist fails when a sitemap.xml <loc> target is missing or empty", () => {
-  const missingTargetDir = validDist();
+test("smokeDist fails when a sitemap.xml <loc> target is missing or empty", (t) => {
+  const missingTargetDir = validDist(t);
   rmSync(join(missingTargetDir, "projects", "demo", "index.html"));
   const missing = smokeDist(missingTargetDir);
   assert.equal(missing.ok, false);
@@ -95,7 +95,7 @@ test("smokeDist fails when a sitemap.xml <loc> target is missing or empty", () =
     ),
   );
 
-  const emptyTargetDir = validDist();
+  const emptyTargetDir = validDist(t);
   writeFile(emptyTargetDir, "projects/demo/index.html", "");
   const empty = smokeDist(emptyTargetDir);
   assert.equal(empty.ok, false);
@@ -106,8 +106,8 @@ test("smokeDist fails when a sitemap.xml <loc> target is missing or empty", () =
   );
 });
 
-test("smokeDist fails when sitemap.xml has no <loc> entries", () => {
-  const dir = validDist();
+test("smokeDist fails when sitemap.xml has no <loc> entries", (t) => {
+  const dir = validDist(t);
   writeFile(
     dir,
     "sitemap.xml",

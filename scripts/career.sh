@@ -14,6 +14,11 @@
 #
 # No record is a map, so the bash 3.2 floor in ADR-0001 still holds.
 
+if [[ -n ${_CAREER_SH_LOADED:-} ]]; then
+  return 0
+fi
+_CAREER_SH_LOADED=1
+
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 

@@ -2,10 +2,16 @@
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { DARK, THEME_STORAGE_KEY } from "../assets/theme-core.mjs";
+import { createNavController } from "../assets/nav-controller.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import {
+  FakeDocument,
+  FakeElement,
+  FakeEvent,
+  createBrowserEnv,
+} from "./support/dom.mjs";
 import {
   SITE_HOST,
   articleSlugs,
@@ -17,12 +23,13 @@ import {
   sharedSite,
   sitemapLocs,
   walk,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
-test("the pinned markdown parser renders CommonMark plus GFM tables and autolinks", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-parser-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-parser-dist-"));
+test("the pinned markdown parser renders CommonMark plus GFM tables and autolinks", (t) => {
+  const content = withTempDir(t, "portfolio-parser-");
+  const dist = withTempDir(t, "portfolio-parser-dist-");
   writeFileSync(
     join(content, "parser-fixture.md"),
     `---
@@ -149,58 +156,6 @@ describe("built site", () => {
     }
   });
 
-  test("client-side navigation is a progressive enhancement", () => {
-    const home = readFileSync(join(output, "index.html"), "utf8");
-    const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
-
-    assert.match(
-      home,
-      /<script type="module" src="\/assets\/nav\.js"><\/script>/,
-    );
-    assert.match(
-      home,
-      /<script type="module" src="\/assets\/theme\.js"><\/script>/,
-    );
-    assert.match(nav, /history\.pushState/);
-    assert.match(nav, /location\.assign\(url\)/);
-  });
-
-  test("navigation remembers the scroll position Back should restore", () => {
-    const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
-
-    assert.match(
-      nav,
-      /window\.addEventListener\(\s*"scroll",[\s\S]*?setTimeout\(rememberScroll, 100\)/,
-      "scrolling remembers the current entry",
-    );
-    assert.match(
-      nav,
-      /history\.replaceState\(\{ \.\.\.history\.state, scrollY: window\.scrollY \}, ""\)/,
-      "the remembered state keeps the entry's other fields",
-    );
-    assert.match(
-      nav,
-      /rememberScroll\(\);\s*navigate\(link\.href\);/,
-      "a click saves the page being left",
-    );
-    assert.match(
-      nav,
-      /event\.state\?\.scrollY \?\? 0/,
-      "popstate reads the target entry's offset",
-    );
-    assert.match(nav, /window\.scrollTo\(0, scrollY\)/);
-  });
-
-  test("the link to the page already on screen is a no-op, not a reload", () => {
-    const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
-
-    assert.match(
-      nav,
-      /url\.pathname === location\.pathname && url\.search === location\.search\)\s*return;/,
-      "the click handler stops before navigating to the current URL",
-    );
-  });
-
   test("every page carries a persistent route announcer outside main", () => {
     for (const file of htmlFiles) {
       const html = readFileSync(file, "utf8");
@@ -218,24 +173,301 @@ describe("built site", () => {
     }
   });
 
-  test("navigation announces route changes and moves focus to the destination heading", () => {
-    const nav = readFileSync(join(output, "assets", "nav.js"), "utf8");
+  function setupNav({
+    url = "https://example.com/",
+    pages = {},
+    fetchImpl = null,
+  } = {}) {
+    const env = createBrowserEnv({ url });
+    const header = new FakeElement("header", { className: "site-header" });
+    header.append(new FakeElement("a", { href: "/", textContent: "Home" }));
+    const main = new FakeElement("main");
+    main.append(new FakeElement("p", { textContent: "Initial" }));
+    const announcer = new FakeElement("div", { id: "route-announcer" });
+    env.document.body.append(header, main, announcer);
+    env.document.title = "Home";
+
+    const fetchCalls = [];
+    const fetch =
+      fetchImpl ??
+      (async (targetUrl, options) => {
+        fetchCalls.push({ url: targetUrl, options });
+        const key = new URL(targetUrl, env.location.href).pathname;
+        const entry = pages[key];
+        if (!entry) {
+          return { ok: false, status: 404, text: async () => "" };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(entry),
+        };
+      });
+
+    class FakeDOMParser {
+      parseFromString(serialized) {
+        const parsed = JSON.parse(serialized);
+        const doc = new FakeDocument();
+        doc.title = parsed.title ?? "";
+        if (parsed.headerText !== undefined) {
+          const nextHeader = new FakeElement("header", {
+            className: "site-header",
+          });
+          nextHeader.append(
+            new FakeElement("span", { textContent: parsed.headerText }),
+          );
+          doc.body.append(nextHeader);
+        }
+        if (parsed.mainText !== undefined || parsed.heading !== undefined) {
+          const nextMain = new FakeElement("main");
+          if (parsed.heading !== undefined) {
+            nextMain.append(
+              new FakeElement("h1", { textContent: parsed.heading }),
+            );
+          }
+          if (parsed.mainText !== undefined) {
+            nextMain.append(
+              new FakeElement("p", { textContent: parsed.mainText }),
+            );
+          }
+          doc.body.append(nextMain);
+        }
+        return doc;
+      }
+    }
+
+    const controller = createNavController({
+      document: env.document,
+      window: env.window,
+      history: env.history,
+      location: env.location,
+      fetch,
+      DOMParser: FakeDOMParser,
+      Event: env.Event,
+      Element: env.Element,
+      setTimeout: env.window.setTimeout,
+      clearTimeout: env.window.clearTimeout,
+      requestAnimationFrame: env.window.requestAnimationFrame,
+      cancelAnimationFrame: env.window.cancelAnimationFrame,
+    });
+
+    return { env, header, main, announcer, fetchCalls, controller };
+  }
+
+  test("client-side navigation is a progressive enhancement", async () => {
+    const home = readFileSync(join(output, "index.html"), "utf8");
 
     assert.match(
-      nav,
-      /document\.getElementById\("route-announcer"\)/,
-      "nav.js queries #route-announcer",
+      home,
+      /<script type="module" src="\/assets\/nav\.js"><\/script>/,
     );
     assert.match(
-      nav,
-      /announcer\.textContent = ""[\s\S]*?requestAnimationFrame\([\s\S]*?announcer\.textContent = text/,
-      "nav.js clears and updates #route-announcer via requestAnimationFrame",
+      home,
+      /<script type="module" src="\/assets\/theme\.js"><\/script>/,
     );
-    assert.match(
-      nav,
-      /sheet\.querySelector\("h1"\)[\s\S]*?setAttribute\("tabindex", "-1"\)[\s\S]*?focus\(\{ preventScroll: true \}\)/,
-      "focusMain moves programmatic focus to h1 with a fallback to main",
+
+    const { env, header, main, fetchCalls, controller } = setupNav({
+      pages: {
+        "/about/": {
+          title: "About",
+          headerText: "About header",
+          mainText: "About body",
+        },
+      },
+    });
+
+    let themeSyncs = 0;
+    env.document.addEventListener("theme-sync", () => {
+      themeSyncs += 1;
+    });
+
+    await controller.navigate("https://example.com/about/");
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(env.document.title, "About");
+    assert.equal(main.childNodes[0].textContent, "About body");
+    assert.equal(header.childNodes[0].textContent, "About header");
+    assert.equal(themeSyncs, 1);
+    assert.equal(main.getAttribute("tabindex"), "-1");
+    assert.deepEqual(main.focusCalls, [{ preventScroll: true }]);
+    assert.equal(env.historyCalls.pushState.length, 1);
+    assert.equal(
+      env.historyCalls.pushState[0].url,
+      "https://example.com/about/",
     );
+
+    // A failed fetch falls back to ordinary browser navigation.
+    await controller.navigate("https://example.com/missing/");
+    assert.deepEqual(env.assignedUrls, ["https://example.com/missing/"]);
+
+    // An aborted request does not trigger location.assign.
+    const aborted = setupNav({
+      fetchImpl: async () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        throw error;
+      },
+    });
+    await aborted.controller.navigate("https://example.com/about/");
+    assert.deepEqual(aborted.env.assignedUrls, []);
+  });
+
+  test("navigation remembers the scroll position Back should restore", async () => {
+    const { env, controller } = setupNav({
+      url: "https://example.com/",
+      pages: {
+        "/about/": { title: "About", mainText: "About body" },
+        "/": { title: "Home", mainText: "Home body" },
+      },
+    });
+
+    // Initial load saves the current scroll position.
+    assert.equal(env.historyCalls.replaceState.length, 1);
+    assert.deepEqual(env.history.state, { scrollY: 0 });
+
+    // Scrolling debounces replaceState while preserving other state fields.
+    env.history.state = { custom: "keep", scrollY: 0 };
+    env.window.scrollY = 240;
+    env.window.dispatchEvent(new FakeEvent("scroll"));
+    assert.equal(env.pendingTimers(), 1);
+    env.flushTimers();
+    assert.deepEqual(env.history.state, { custom: "keep", scrollY: 240 });
+
+    // Clicking a page link remembers scroll before navigating and resets to 0.
+    const link = new FakeElement("a", { href: "https://example.com/about/" });
+    env.document.body.append(link);
+    env.window.scrollY = 360;
+    const click = new FakeEvent("click", { target: link });
+    env.document.dispatchEvent(click);
+    assert.equal(click.defaultPrevented, true);
+    assert.deepEqual(
+      env.historyCalls.replaceState[env.historyCalls.replaceState.length - 1]
+        .state,
+      { custom: "keep", scrollY: 360 },
+    );
+
+    // Wait for the microtask chain of navigate() to complete.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(env.scrollCalls[env.scrollCalls.length - 1], [0, 0]);
+
+    // popstate restores the saved offset without pushing a new history entry.
+    const pushCount = env.historyCalls.pushState.length;
+    env.location.href = "https://example.com/";
+    env.window.dispatchEvent(
+      new FakeEvent("popstate", { state: { scrollY: 360 } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(env.historyCalls.pushState.length, pushCount);
+    assert.deepEqual(env.scrollCalls[env.scrollCalls.length - 1], [0, 360]);
+
+    // Print opens closed <details> and restores them afterwards.
+    const closedDetails = new FakeElement("details", { open: false });
+    const openDetails = new FakeElement("details", { open: true });
+    env.document.body.append(closedDetails, openDetails);
+    env.window.dispatchEvent(new FakeEvent("beforeprint"));
+    assert.equal(closedDetails.open, true);
+    assert.equal(openDetails.open, true);
+    env.window.dispatchEvent(new FakeEvent("afterprint"));
+    assert.equal(closedDetails.open, false);
+    assert.equal(openDetails.open, true);
+
+    controller.destroy();
+  });
+
+  test("same-page hash links keep browser navigation while identical URLs are no-ops", () => {
+    const { env, fetchCalls } = setupNav({
+      url: "https://example.com/about/",
+    });
+
+    // Clicking the exact current URL without a hash change is a no-op.
+    const sameUrl = new FakeElement("a", {
+      href: "https://example.com/about/",
+    });
+    env.document.body.append(sameUrl);
+    const sameUrlClick = new FakeEvent("click", { target: sameUrl });
+    env.document.dispatchEvent(sameUrlClick);
+    assert.equal(
+      sameUrlClick.defaultPrevented,
+      true,
+      "clicking the exact current URL prevents reload",
+    );
+    assert.equal(fetchCalls.length, 0, "the current URL is not refetched");
+
+    // Clicking a same-page #hash link preserves default browser navigation.
+    const hashLink = new FakeElement("a", {
+      href: "https://example.com/about/#bio",
+    });
+    env.document.body.append(hashLink);
+    const hashClick = new FakeEvent("click", { target: hashLink });
+    env.document.dispatchEvent(hashClick);
+    assert.equal(
+      hashClick.defaultPrevented,
+      false,
+      "same-page fragment links let the browser handle anchor navigation",
+    );
+    assert.equal(fetchCalls.length, 0, "same-page fragment links do not fetch");
+
+    // Clicking the exact same #hash already in the URL is a no-op.
+    env.location.href = "https://example.com/about/#bio";
+    const sameHashClick = new FakeEvent("click", { target: hashLink });
+    env.document.dispatchEvent(sameHashClick);
+    assert.equal(
+      sameHashClick.defaultPrevented,
+      true,
+      "clicking the identical URL and hash is a no-op",
+    );
+    assert.equal(fetchCalls.length, 0);
+  });
+
+  test("navigation announces route changes and moves focus to the destination heading", async () => {
+    const { env, main, announcer, controller } = setupNav({
+      pages: {
+        "/about/": {
+          title: "About — Site",
+          heading: "About Jenny",
+          mainText: "About body",
+        },
+        "/now/": {
+          title: "Now — Site",
+          mainText: "No heading here",
+        },
+      },
+    });
+
+    announcer.textContent = "Stale";
+    await controller.navigate("https://example.com/about/");
+
+    // Focus lands on the swapped-in h1, not on <main>.
+    const heading = main.querySelector("h1");
+    assert.ok(heading, "swapped-in page carries an h1");
+    assert.equal(heading.getAttribute("tabindex"), "-1");
+    assert.deepEqual(heading.focusCalls, [{ preventScroll: true }]);
+    assert.deepEqual(main.focusCalls, []);
+
+    // The route announcer clears synchronously and publishes on the next frame.
+    assert.equal(announcer.textContent, "");
+    assert.equal(env.pendingAnimationFrames(), 1);
+    env.flushAnimationFrame();
+    assert.equal(announcer.textContent, "About Jenny");
+
+    // Without an h1, focus falls back to <main> and the title is announced.
+    await controller.navigate("https://example.com/now/");
+    assert.equal(main.getAttribute("tabindex"), "-1");
+    assert.deepEqual(main.focusCalls, [{ preventScroll: true }]);
+    assert.equal(announcer.textContent, "");
+    env.flushAnimationFrame();
+    assert.equal(announcer.textContent, "Now — Site");
+
+    // Rapid consecutive navigations cancel any pending announcement frame.
+    await controller.navigate("https://example.com/about/");
+    assert.equal(env.pendingAnimationFrames(), 1);
+    await controller.navigate("https://example.com/now/");
+    assert.equal(env.pendingAnimationFrames(), 1);
+    env.flushAnimationFrame();
+    assert.equal(announcer.textContent, "Now — Site");
+
+    controller.destroy();
+
     assert.match(
       siteCss,
       /\.sr-only\s*\{[^}]*margin:\s*0;/s,
@@ -412,9 +644,9 @@ describe("built site", () => {
   });
 });
 
-test("every emitted page is a route in the table, including the 404", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-drift-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-drift-dist-"));
+test("every emitted page is a route in the table, including the 404", (t) => {
+  const content = withTempDir(t, "portfolio-drift-");
+  const dist = withTempDir(t, "portfolio-drift-dist-");
   writeProject(
     content,
     "routed",
@@ -424,8 +656,8 @@ test("every emitted page is a route in the table, including the 404", () => {
 
   // The build's staging directory is temporary, so read the same route table
   // from sidecars staged separately, then compare it with the emitted pages.
-  const meta = mkdtempSync(join(tmpdir(), "portfolio-drift-meta-"));
-  const staging = mkdtempSync(join(tmpdir(), "portfolio-drift-staging-"));
+  const meta = withTempDir(t, "portfolio-drift-meta-");
+  const staging = withTempDir(t, "portfolio-drift-staging-");
   execFileSync(
     join(root, "scripts", "stage.sh"),
     [content, staging, meta, root],
