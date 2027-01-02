@@ -2,7 +2,7 @@
 year: 2024
 status: shipped
 category: games
-cover: /assets/projects/yolked/cover.png
+cover: /assets/projects/yolked/cover.webp
 tags:
   - godot
   - gdscript

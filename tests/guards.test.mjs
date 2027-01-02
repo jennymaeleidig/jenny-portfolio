@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -104,7 +105,7 @@ tags:
   );
 });
 
-test("the build fails on a filename jenny would eval unsafely", () => {
+test("the build fails on a filename outside ^[a-z0-9-]+$", () => {
   const content = mkdtempSync(join(tmpdir(), "portfolio-filename-"));
   const dist = mkdtempSync(join(tmpdir(), "portfolio-filename-dist-"));
   writeProject(
@@ -959,6 +960,341 @@ test("the build succeeds when DIST is accessed through a symlink", () => {
   );
 });
 
+test("scripts/stage.sh stays within its external-process budget across multiple projects", () => {
+  const projectCount = 6;
+  const content = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-"));
+  const staging = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-stg-"));
+  const meta = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-meta-"));
+  const shimDir = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-bin-"));
+  const logFile = join(shimDir, "calls.log");
+
+  for (let i = 1; i <= projectCount; i += 1) {
+    writeProject(
+      content,
+      `project-${i}`,
+      `year: 2026
+status: shipped
+category: software
+tags: [bash, perf]
+links:
+  - title: 'Repo ${i}'
+    url: 'https://example.com/${i}'`,
+      `# Project ${i}\n\nOpening paragraph for project ${i}.\n`,
+    );
+  }
+
+  const tracked = ["awk", "basename", "cut", "grep", "head", "mkdir", "sed"];
+  const realPath = process.env.PATH ?? "/usr/bin:/bin";
+  for (const tool of tracked) {
+    const shimPath = join(shimDir, tool);
+    writeFileSync(
+      shimPath,
+      `#!/bin/sh
+printf '%s\\n' '${tool}' >> ${JSON.stringify(logFile)}
+PATH=${JSON.stringify(realPath)} exec ${tool} "$@"
+`,
+    );
+    chmodSync(shimPath, 0o755);
+  }
+
+  const result = spawnSync(
+    join(root, "scripts", "stage.sh"),
+    [content, staging, meta],
+    {
+      cwd: root,
+      env: { ...process.env, PATH: `${shimDir}:${realPath}` },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, `stage.sh failed: ${result.stderr}`);
+
+  const counts = Object.fromEntries(tracked.map((tool) => [tool, 0]));
+  if (existsSync(logFile)) {
+    for (const line of readFileSync(logFile, "utf8").trim().split("\n")) {
+      if (line in counts) counts[line] += 1;
+    }
+  }
+
+  assert.equal(counts.basename, 0, "stage.sh must not spawn basename");
+  assert.equal(counts.head, 0, "stage.sh must not spawn head");
+  assert.ok(
+    counts.sed <= 1,
+    `stage.sh should spawn sed at most once (for .catalogue.usv), saw ${counts.sed}`,
+  );
+  assert.ok(
+    counts.cut <= 1,
+    `stage.sh should spawn cut at most once (for .catalogue.usv), saw ${counts.cut}`,
+  );
+  assert.equal(counts.grep, 0, "stage.sh must not spawn grep");
+  assert.ok(
+    counts.mkdir <= 1,
+    `stage.sh should spawn mkdir at most once, saw ${counts.mkdir}`,
+  );
+  assert.ok(
+    counts.awk <= projectCount * 4,
+    `stage.sh should spawn at most ${projectCount * 4} awk processes, saw ${counts.awk}`,
+  );
+});
+
+test("vendored jenny handles drafts, scheduled posts, duplicate slugs, incremental bloglock rebuilds, quoted titles, and tags", () => {
+  const staging = mkdtempSync(join(tmpdir(), "portfolio-jenny-behavior-"));
+  const dist = mkdtempSync(join(tmpdir(), "portfolio-jenny-behavior-dist-"));
+  const jennyBin = join(root, "vendor", "jenny", "bin", "jenny");
+
+  writeFileSync(
+    join(staging, ".blogrc"),
+    `export BLOG_HOST=https://example.com
+export BLOG_TITLE="Test Blog"
+export POSTS_PER_PAGE=100
+export SUPPRESS_UTILS_WARN=1
+export DIST=${JSON.stringify(dist)}
+export MARKDOWN_COMMAND="cmark-gfm"
+`,
+  );
+
+  writeFileSync(
+    join(staging, "draft-note.md"),
+    "# Draft Note\n\nThis draft must be skipped.\n",
+  );
+  writeFileSync(
+    join(staging, "2099-01-01 future-post.md"),
+    "# Future Post\n\nThis scheduled post must be skipped.\n",
+  );
+  // Filename with spaces, quotes and escaped backslash in title, no trailing newline, valid + unsafe tag.
+  writeFileSync(
+    join(staging, "2025-01-01 same slug.md"),
+    '# First "Quoted" \\\\ Title\n\nFirst body.\n\nTags: alpha ../bad-tag',
+  );
+  // Duplicate slug with lowercase tags: line (must be stripped from rendered HTML).
+  writeFileSync(
+    join(staging, "2026-01-01 same slug.md"),
+    "# Second Post\n\nSecond body.\n\ntags: alpha beta\n",
+  );
+
+  const firstRun = spawnSync(jennyBin, ["-n"], {
+    cwd: staging,
+    env: { ...process.env, SUPPRESS_UTILS_WARN: "1" },
+    encoding: "utf8",
+  });
+
+  assert.equal(firstRun.status, 0, `jenny -n failed: ${firstRun.stderr}`);
+  assert.match(firstRun.stdout, /Draft: draft-note\.md/);
+  assert.match(firstRun.stdout, /Scheduled: 2099-01-01 future-post\.md/);
+  assert.equal(existsSync(join(dist, "post", "draft-note.html")), false);
+  assert.equal(existsSync(join(dist, "post", "future-post.html")), false);
+  assert.equal(existsSync(join(dist, "post", "same-slug.html")), true);
+  assert.equal(existsSync(join(dist, "post", "same-slug-2.html")), true);
+
+  const secondPostHtml = readFileSync(
+    join(dist, "post", "same-slug-2.html"),
+    "utf8",
+  );
+  assert.match(secondPostHtml, /Second body\./);
+  assert.equal(
+    secondPostHtml.includes("tags: alpha beta"),
+    false,
+    "lowercase tags: line must be stripped from rendered post body",
+  );
+
+  const indexHtml = readFileSync(join(dist, "index.html"), "utf8");
+  assert.match(indexHtml, /First "Quoted" \\ Title/);
+  assert.match(indexHtml, /\/post\/same-slug\.html/);
+  assert.match(indexHtml, /\/post\/same-slug-2\.html/);
+
+  const feedXml = readFileSync(join(dist, "feed.xml"), "utf8");
+  assert.match(feedXml, /<title>First "Quoted" \\ Title<\/title>/);
+  assert.match(feedXml, /<pubDate>[^<]+<\/pubDate>/);
+
+  assert.equal(existsSync(join(dist, "tag", "alpha", "index.html")), true);
+  assert.equal(existsSync(join(dist, "tag", "beta", "index.html")), true);
+  assert.equal(existsSync(join(dist, "tag", "bad-tag")), false);
+
+  const lockAfterFirst = readFileSync(join(staging, ".bloglock"), "utf8")
+    .trim()
+    .split("\n");
+  assert.equal(lockAfterFirst.length, 2);
+  assert.match(lockAfterFirst[0], /^same-slug /);
+  assert.match(lockAfterFirst[1], /^same-slug-2 /);
+
+  // Incremental rebuild without -n: modify only the second post.
+  writeFileSync(
+    join(staging, "2026-01-01 same slug.md"),
+    "# Second Post\n\nUpdated second body.\n\ntags: alpha beta\n",
+  );
+
+  const secondRun = spawnSync(jennyBin, [], {
+    cwd: staging,
+    env: { ...process.env, SUPPRESS_UTILS_WARN: "1" },
+    encoding: "utf8",
+  });
+
+  assert.equal(
+    secondRun.status,
+    0,
+    `incremental jenny failed: ${secondRun.stderr}`,
+  );
+  assert.doesNotMatch(secondRun.stdout, /[+↑] \/post\/same-slug\.html/);
+  assert.match(secondRun.stdout, /↑ \/post\/same-slug-2\.html/);
+
+  const updatedHtml = readFileSync(
+    join(dist, "post", "same-slug-2.html"),
+    "utf8",
+  );
+  assert.match(updatedHtml, /Updated second body\./);
+
+  const lockAfterSecond = readFileSync(join(staging, ".bloglock"), "utf8")
+    .trim()
+    .split("\n");
+  assert.equal(lockAfterSecond.length, 2);
+  assert.equal(lockAfterSecond[0], lockAfterFirst[0]);
+  assert.notEqual(lockAfterSecond[1], lockAfterFirst[1]);
+});
+
+test("vendored jenny bounds per-post helper subprocesses", () => {
+  const base = mkdtempSync(join(tmpdir(), "portfolio-jenny-subprocs-"));
+  const staging = join(base, "staging");
+  const dist = join(base, "dist");
+  const layouts = join(base, "layouts");
+  const shimDir = join(base, "shims");
+  const logFile = join(base, "calls.log");
+  mkdirSync(staging);
+  mkdirSync(dist);
+  mkdirSync(layouts);
+  mkdirSync(shimDir);
+
+  for (const name of ["post.sh", "index.sh", "rss2.sh"]) {
+    const p = join(layouts, name);
+    writeFileSync(p, "#!/bin/sh\nexit 0\n");
+    chmodSync(p, 0o755);
+  }
+
+  // Resolve real cat path before prepending shims so passthrough markdown isn't counted as a jenny helper.
+  const realCat = spawnSync("which", ["cat"], {
+    encoding: "utf8",
+  }).stdout.trim();
+  const realPath = process.env.PATH ?? "";
+
+  const helpersToTrack = [
+    "basename",
+    "cut",
+    "sed",
+    "gsed",
+    "grep",
+    "ggrep",
+    "cat",
+    "cp",
+    "date",
+    "gdate",
+    "rev",
+    "md5sum",
+    "md5",
+  ];
+  for (const tool of helpersToTrack) {
+    const whichRes = spawnSync("which", [tool], {
+      env: { ...process.env, PATH: realPath },
+      encoding: "utf8",
+    });
+    if (whichRes.status !== 0) continue;
+    const realBin = whichRes.stdout.trim();
+    if (!realBin) continue;
+    const shimPath = join(shimDir, tool);
+    writeFileSync(
+      shimPath,
+      `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(tool)} >> ${JSON.stringify(logFile)}\nexec ${JSON.stringify(realBin)} "$@"\n`,
+    );
+    chmodSync(shimPath, 0o755);
+  }
+
+  writeFileSync(
+    join(staging, ".blogrc"),
+    `export BLOG_HOST=https://example.com
+export BLOG_TITLE=Bench
+export POSTS_PER_PAGE=1000
+export SUPPRESS_UTILS_WARN=1
+export DIST=${JSON.stringify(dist)}
+export LAYOUT_DIR=${JSON.stringify(layouts)}
+export MARKDOWN_COMMAND=${JSON.stringify(realCat)}
+`,
+  );
+
+  const postCount = 10;
+  for (let i = 1; i <= postCount; i++) {
+    const day = String(i).padStart(2, "0");
+    writeFileSync(
+      join(staging, `2026-01-${day} post-${i}.md`),
+      `# Post ${i}\n\nBody paragraph for post ${i}.\n`,
+    );
+  }
+
+  const result = spawnSync(
+    join(root, "vendor", "jenny", "bin", "jenny"),
+    ["-n"],
+    {
+      cwd: staging,
+      env: {
+        ...process.env,
+        PATH: `${shimDir}:${realPath}`,
+        SUPPRESS_UTILS_WARN: "1",
+      },
+      encoding: "utf8",
+    },
+  );
+
+  assert.equal(result.status, 0, `jenny failed: ${result.stderr}`);
+
+  const lines = existsSync(logFile)
+    ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean)
+    : [];
+  const counts = {};
+  for (const name of lines) {
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+
+  const count = (...names) =>
+    names.reduce((sum, name) => sum + (counts[name] ?? 0), 0);
+
+  // Per-post helper subprocesses must stay at 3/post (2 checksums + 1 date),
+  // with zero per-post calls to sed, grep, cat, cp, cut, or basename.
+  assert.equal(
+    count("sed", "gsed"),
+    0,
+    `unexpected sed calls: ${JSON.stringify(counts)}`,
+  );
+  assert.equal(
+    count("grep", "ggrep"),
+    0,
+    `unexpected grep calls: ${JSON.stringify(counts)}`,
+  );
+  assert.equal(
+    count("cat"),
+    0,
+    `unexpected cat calls: ${JSON.stringify(counts)}`,
+  );
+  assert.equal(
+    count("cp"),
+    0,
+    `unexpected cp calls: ${JSON.stringify(counts)}`,
+  );
+  assert.ok(
+    count("cut") <= 2,
+    `unexpected cut calls: ${JSON.stringify(counts)}`,
+  );
+  assert.ok(
+    count("basename") <= 1,
+    `unexpected basename calls: ${JSON.stringify(counts)}`,
+  );
+  assert.equal(
+    count("md5sum", "md5"),
+    postCount * 2,
+    `expected 2 checksum calls per post: ${JSON.stringify(counts)}`,
+  );
+  assert.equal(
+    count("date", "gdate"),
+    postCount + 1,
+    `expected 1 startup date + 1 RFC822 date per post: ${JSON.stringify(counts)}`,
+  );
+});
+
 test("stage.sh rejects unknown fields, unexpected lists or mappings, invalid year, and missing H1 title", () => {
   const stageScript = join(root, "scripts", "stage.sh");
   /** @type {Array<[string, string, string | undefined, RegExp]>} */
@@ -1077,10 +1413,10 @@ test("build.sh refuses to clean '/' or its own repository root before touching d
   );
 });
 
-test("sitemap.sh fails when SITE_HOST and BLOG_HOST are missing or no indexable routes exist", () => {
+test("sitemap.sh fails when SITE_HOST is missing or no indexable routes exist", () => {
   const sitemapScript = join(root, "scripts", "sitemap.sh");
 
-  // 1. Missing SITE_HOST and BLOG_HOST.
+  // 1. Missing SITE_HOST.
   const noHostDist = mkdtempSync(join(tmpdir(), "portfolio-sitemap-nohost-"));
   const noHostMeta = mkdtempSync(join(tmpdir(), "portfolio-sitemap-meta-"));
   const baseEnv = { ...process.env };
@@ -1100,9 +1436,9 @@ test("sitemap.sh fails when SITE_HOST and BLOG_HOST are missing or no indexable 
   assert.notEqual(
     noHostResult.status,
     0,
-    "sitemap.sh must fail when both SITE_HOST and BLOG_HOST are unset",
+    "sitemap.sh must fail when SITE_HOST is unset",
   );
-  assert.match(noHostResult.stderr, /SITE_HOST or BLOG_HOST is required/);
+  assert.match(noHostResult.stderr, /SITE_HOST is required/);
   assert.equal(existsSync(join(noHostDist, "sitemap.xml")), false);
   assert.equal(existsSync(join(noHostDist, "robots.txt")), false);
 
