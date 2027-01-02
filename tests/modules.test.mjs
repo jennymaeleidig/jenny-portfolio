@@ -1701,3 +1701,114 @@ test("page_open emits standard /assets/ links even when ASSET_BASE or STYLESHEET
   );
   assert.doesNotMatch(page, /\/custom-assets/);
 });
+
+test("a page head emits modulepreload links under /assets/ for the shared static modules only", (t) => {
+  const expected = [
+    "nav.js",
+    "sky-birds.mjs",
+    "sky-config.mjs",
+    "sky-core.mjs",
+    "sky-field.mjs",
+    "sky-stars.mjs",
+    "sky-tone.mjs",
+    "sky.js",
+    "theme-core.mjs",
+    "theme.js",
+    "wheel-core.mjs",
+  ];
+
+  const defaultPage = pageHead(t, `page_open "Home" home "Tagline" / true`);
+  const defaultHead = defaultPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const defaultPreloads = [
+    ...defaultHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...defaultPreloads].sort(), expected);
+
+  const leversPage = pageHead(t, `page_open "Home" home "Tagline" / true`, {
+    SKY_LEVERS: "1",
+  });
+  const leversHead = leversPage.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? "";
+  const leversPreloads = [
+    ...leversHead.matchAll(
+      /<link rel="modulepreload" href="\/assets\/([^"]+)">/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual([...leversPreloads].sort(), expected);
+  assert.doesNotMatch(
+    leversHead,
+    /sky-levers\.mjs|sky-renderer\.mjs|sky-webgl\.mjs/,
+    "head never preloads lazy renderers or dev levers",
+  );
+});
+
+function envWithoutSiteHost(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env.SITE_HOST;
+  return env;
+}
+
+test("shell_head requires SITE_HOST even when BLOG_HOST is set", (t) => {
+  const result = spawnSync(
+    "bash",
+    [
+      "-c",
+      'source "$1"\nshell_head "Title" "Description" /about/ true',
+      "modules-test",
+      shellModule,
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: envWithoutSiteHost({
+        SITE_ROOT: root,
+        DIST: withTempDir(t, "page-head-dist-"),
+        IDENTITY_FILE: join(root, "tests", "fixtures", "site", "identity.sh"),
+        BLOG_HOST: "https://legacy.example",
+      }),
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /error: SITE_HOST is required to address a page/);
+  assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});
+
+test("layouts/redirect.sh requires SITE_HOST even when BLOG_HOST is set", () => {
+  const result = spawnSync(
+    "bash",
+    [join(root, "layouts", "redirect.sh"), "/old/", "false", "/new/"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: envWithoutSiteHost({
+        SITE_ROOT: root,
+        BLOG_HOST: "https://legacy.example",
+      }),
+    },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /error: SITE_HOST is required to address a page/);
+  assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});
+
+test("scripts/sitemap.sh requires SITE_HOST even when BLOG_HOST is set", (t) => {
+  const dist = withTempDir(t, "sitemap-no-host-dist-");
+  const metaDir = withTempDir(t, "sitemap-no-host-meta-");
+  const result = spawnSync("bash", [join(root, "scripts", "sitemap.sh")], {
+    cwd: root,
+    encoding: "utf8",
+    env: envWithoutSiteHost({
+      SITE_ROOT: root,
+      DIST: dist,
+      META_DIR: metaDir,
+      BLOG_HOST: "https://legacy.example",
+    }),
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(
+    result.stderr,
+    /error: SITE_HOST is required to write the sitemap/,
+  );
+  assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});

@@ -113,6 +113,19 @@ export function createScene({
 }
 
 /**
+ * Rebuild only the bird layer on an existing scene. The noise field, star
+ * layer and vertical lift keep their identities so tuning a bird lever never
+ * re-rolls the clouds or the stars.
+ */
+export function rebuildSceneBirds(scene, { config = SKY_DEFAULTS, cellPx }) {
+  const { cols, rows } = scene.field;
+  return {
+    ...scene,
+    birdLayer: buildBirdLayer({ cols, rows, cellPx, config }),
+  };
+}
+
+/**
  * The field layer for an explicit scale and seed. `build` in sky-field.mjs is
  * the layer interface; this keeps the options shape the poster and tests use.
  */

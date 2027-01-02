@@ -2,7 +2,7 @@
 year: 2025
 status: archived
 category: sound
-cover: /assets/projects/56-kbit-s/cover.png
+cover: /assets/projects/56-kbit-s/cover.webp
 tags:
   - radio
   - vaporwave

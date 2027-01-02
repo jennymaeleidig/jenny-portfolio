@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: hardware
-cover: /assets/projects/voip-landline/cover.jpg
+cover: /assets/projects/voip-landline/cover.webp
 tags:
   - voip
   - landline

@@ -53,19 +53,16 @@ trap cleanup EXIT
 meta_dir="$staging/.meta"
 mkdir -p "$meta_dir"
 
-# The identity record owns the site's name and host. IDENTITY_FILE lets a
+# The identity record owns the site's host. IDENTITY_FILE lets a
 # test site supply its own, the same way the layouts do.
 # shellcheck source=/dev/null
 source "$root/scripts/identity.sh"
 portfolio=$(identity_value PORTFOLIO) || exit 1
-site_name=$(identity_value SITE_NAME) || exit 1
 
 "$root/scripts/stage.sh" "$content_dir" "$staging" "$meta_dir" "$root"
 
 cat > "$staging/.blogrc" <<EOF
-export BLOG_HOST=$(printf '%q' "$portfolio")
 export SITE_HOST=$(printf '%q' "$portfolio")
-export BLOG_TITLE=$(printf '%q' "$site_name")
 export POSTS_PER_PAGE=1000
 export DIST=$(printf '%q' "$dist")
 export LAYOUT_DIR=$(printf '%q' "$root/layouts")
@@ -83,8 +80,9 @@ EOF
 # The generator invoked below is vendored, not copied into this script:
 # Conrado Patricio Ambrosio (hmngwy), "jenny: a bash-based static blog
 # generator", v1.2.5, commit 6242518, MIT, at vendor/jenny (patched locally
-# to validate tag tokens and remove eval); its notice is
-# vendor/jenny/LICENSE.txt and its pin VERSION.
+# to validate tag tokens and remove eval from the tag-index filename loop;
+# bin/jenny still uses eval for STATIC_DIRS, which this script does not
+# configure); its notice is vendor/jenny/LICENSE.txt and its pin VERSION.
 (
   cd "$staging"
   SUPPRESS_UTILS_WARN=1 "$root/vendor/jenny/bin/jenny" -n

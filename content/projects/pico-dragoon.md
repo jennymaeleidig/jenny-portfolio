@@ -2,7 +2,7 @@
 year: 2024
 status: archived
 category: games
-cover: /assets/projects/pico-dragoon/cover.jpg
+cover: /assets/projects/pico-dragoon/cover.webp
 tags:
   - pico-8
   - lua
