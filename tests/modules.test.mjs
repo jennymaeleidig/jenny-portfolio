@@ -2101,3 +2101,71 @@ test("filter_bar returns non-zero when route_address fails", () => {
     ),
   );
 });
+
+test("guarded helper scripts are idempotent when sourced twice under set -euo pipefail", () => {
+  const cases = [
+    {
+      name: "frontmatter.sh",
+      script: "scripts/frontmatter.sh",
+      check: `frontmatter_records <(printf -- '---\\ntitle: Hello\\n---\\n')`,
+      expected: "scalar\ttitle\tHello\n",
+    },
+    {
+      name: "lib.sh",
+      script: "scripts/lib.sh",
+      check: `html_escape 'a & b'`,
+      expected: "a &amp; b",
+    },
+    {
+      name: "projects.sh",
+      script: "scripts/projects.sh",
+      check: `project_known_field title && echo ok`,
+      expected: "ok\n",
+    },
+    {
+      name: "routes.sh",
+      script: "scripts/routes.sh",
+      check: `route_known_field address && echo ok`,
+      expected: "ok\n",
+    },
+    {
+      name: "career.sh",
+      script: "scripts/career.sh",
+      check: `month_label 2026-04`,
+      expected: "April",
+    },
+  ];
+
+  for (const { name, script, check, expected } of cases) {
+    const out = execFileSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\nsource "$1"\nsource "$1"\n${check}`,
+        "modules-test",
+        script,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(out, expected, `${name} works after sourcing twice`);
+  }
+
+  // Verify the include guard short-circuits on a second source rather than
+  // re-evaluating top-level initialization.
+  const vocabOut = execFileSync(
+    "bash",
+    [
+      "-c",
+      `set -euo pipefail
+VOCABULARY_DIR=/first/vocab
+source "$1"
+VOCABULARY_DIR=/second/vocab
+source "$1"
+printf '%s' "$vocabulary_dir"`,
+      "modules-test",
+      "scripts/lib.sh",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(vocabOut, "/first/vocab");
+});

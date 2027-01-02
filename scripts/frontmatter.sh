@@ -7,6 +7,11 @@
 # grammar lives: a title and its url are quoted YAML scalars, single or double,
 # so a title may carry any single-line text without needing a delimiter.
 
+if [[ -n ${_FRONTMATTER_SH_LOADED:-} ]]; then
+  return 0
+fi
+_FRONTMATTER_SH_LOADED=1
+
 # Emit the frontmatter as tab-separated records, one per line:
 #   scalar <key> <value>
 #   item   <section> <value>

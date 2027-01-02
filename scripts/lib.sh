@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Shared helpers for the build and its layouts.
 
+if [[ -n ${_LIB_SH_LOADED:-} ]]; then
+  return 0
+fi
+_LIB_SH_LOADED=1
+
 # shellcheck source=/dev/null
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/frontmatter.sh"
 # shellcheck source=/dev/null
