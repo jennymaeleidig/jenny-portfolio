@@ -25,14 +25,15 @@ catalogue_rows=()
 shopt -s nullglob
 
 for file in "$content_dir"/*.md; do
-  name=$(basename "$file")
+  name=${file##*/}
   slug=${name%.md}
 
   if [[ ! $slug =~ ^[a-z0-9-]+$ ]]; then
     fail "$name" "filename must match ^[a-z0-9-]+$"
   fi
 
-  first_line=$(head -n 1 "$file")
+  first_line=
+  IFS= read -r first_line < "$file" || true
   first_line=${first_line%$'\r'}
   if [[ $first_line != "---" ]]; then
     fail "$name" "missing frontmatter"
@@ -157,32 +158,46 @@ for file in "$content_dir"/*.md; do
     fail "$name" "opening paragraph blurb cannot contain control characters or multiple lines"
   fi
 
-  mkdir -p "$meta_dir"
+  [[ -d $meta_dir ]] || mkdir -p "$meta_dir"
   {
-    printf 'META_SLUG=%s\n' "$(shell_quote "$slug")"
-    printf 'META_TITLE=%s\n' "$(shell_quote "$title")"
-    printf 'META_BLURB=%s\n' "$(shell_quote "$blurb_html")"
-    printf 'META_BLURB_TEXT=%s\n' "$(shell_quote "$blurb_text")"
-    printf 'META_YEAR=%s\n' "$(shell_quote "$year")"
-    printf 'META_STATUS=%s\n' "$(shell_quote "$status")"
-    printf 'META_CATEGORY=%s\n' "$(shell_quote "$category")"
-    printf 'META_COVER=%s\n' "$(shell_quote "$cover")"
-    printf 'META_COVER_WIDTH=%s\n' "$(shell_quote "$cover_width")"
-    printf 'META_COVER_HEIGHT=%s\n' "$(shell_quote "$cover_height")"
-    printf 'META_ORDER=%s\n' "$(shell_quote "$order")"
-    printf 'META_PUBLICATION=%s\n' "$(shell_quote "$publication")"
-    printf 'META_FEATURED=%s\n' "$(shell_quote "$featured")"
-    printf 'META_TAGS=('
+    printf 'META_SLUG='
+    shell_quote "$slug"
+    printf '\nMETA_TITLE='
+    shell_quote "$title"
+    printf '\nMETA_BLURB='
+    shell_quote "$blurb_html"
+    printf '\nMETA_BLURB_TEXT='
+    shell_quote "$blurb_text"
+    printf '\nMETA_YEAR='
+    shell_quote "$year"
+    printf '\nMETA_STATUS='
+    shell_quote "$status"
+    printf '\nMETA_CATEGORY='
+    shell_quote "$category"
+    printf '\nMETA_COVER='
+    shell_quote "$cover"
+    printf '\nMETA_COVER_WIDTH='
+    shell_quote "$cover_width"
+    printf '\nMETA_COVER_HEIGHT='
+    shell_quote "$cover_height"
+    printf '\nMETA_ORDER='
+    shell_quote "$order"
+    printf '\nMETA_PUBLICATION='
+    shell_quote "$publication"
+    printf '\nMETA_FEATURED='
+    shell_quote "$featured"
+    printf '\nMETA_TAGS=('
     if ((${#tags[@]})); then
       for entry in "${tags[@]}"; do
-        printf '%s ' "$(shell_quote "$entry")"
+        shell_quote "$entry"
+        printf ' '
       done
     fi
-    printf ')\n'
-    printf 'META_LINKS=('
+    printf ')\nMETA_LINKS=('
     if ((${#links[@]})); then
       for entry in "${links[@]}"; do
-        printf '%s ' "$(shell_quote "$entry")"
+        shell_quote "$entry"
+        printf ' '
       done
     fi
     printf ')\n'
@@ -204,7 +219,7 @@ for file in "$content_dir"/*.md; do
   )
 
   if [[ $category != articles ]]; then
-    if grep -q '^[Tt]ags: ' <<< "$body"; then
+    if [[ $'\n'"$body" == *$'\n'[Tt]'ags: '* ]]; then
       fail "$name" "body cannot contain a line starting with 'Tags: ' at column 0 (define tags in frontmatter instead)"
     fi
     printf '%s\n' "$body" > "$staging_dir/$year-01-01 $slug.md"

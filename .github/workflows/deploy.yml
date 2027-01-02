@@ -21,32 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmark-gfm shellcheck
-
-      - name: Check formatting
-        run: npm run format:check
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Build
-        run: make build
-
-      - name: Smoke test production build
-        run: make smoke
-
-      - name: Test
-        run: make test
+      - uses: ./.github/actions/verify-site
 
       - uses: actions/configure-pages@v6
 

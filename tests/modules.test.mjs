@@ -24,6 +24,7 @@ const projects = join(root, "scripts", "projects.sh");
 const career = join(root, "scripts", "career.sh");
 const routes = join(root, "scripts", "routes.sh");
 const shellModule = join(root, "layouts", "shell.sh");
+const tabsModule = join(root, "layouts", "tabs.sh");
 
 function shellIn(module, script, env = {}) {
   return execFileSync(
@@ -633,6 +634,104 @@ test("a sidecar value is shell-quoted so a leading tilde cannot expand", () => {
   assert.equal(shell(`shell_quote '~'`), "'~'");
 });
 
+test("shell_quote preserves quotes, tildes, backslashes, and ampersands across patsub_replacement modes", () => {
+  const cases = [
+    "",
+    "~",
+    "~/notes",
+    "a'b",
+    "'''",
+    "back\\slash & amp",
+    "a'b & c\\d ~e",
+    "$HOME `uname` $(id)",
+  ];
+  for (const input of cases) {
+    for (const mode of ["on", "off"]) {
+      const toggle =
+        mode === "on"
+          ? "shopt -s patsub_replacement 2>/dev/null || true"
+          : "shopt -u patsub_replacement 2>/dev/null || true";
+      const output = shell(
+        `${toggle}\nvalue=$(shell_quote "$TEST_INPUT")\neval "result=$value"\nprintf '%s' "$result"`,
+        { TEST_INPUT: input },
+      );
+      assert.equal(
+        output,
+        input,
+        `shell_quote round-trip failed (patsub_replacement ${mode}) for ${JSON.stringify(input)}`,
+      );
+    }
+  }
+});
+
+test("has_control_chars rejects ASCII control characters and accepts UTF-8 text", () => {
+  const rejected = [
+    ["tab", "a\tb"],
+    ["newline", "a\nb"],
+    ["carriage return", "a\rb"],
+    ["SOH", "a\x01b"],
+    ["unit separator", "a\x1fb"],
+    ["DEL", "a\x7fb"],
+  ];
+  for (const [label, value] of rejected) {
+    const output = shell(
+      `if has_control_chars "$TEST_VALUE"; then echo yes; else echo no; fi`,
+      { TEST_VALUE: value },
+    );
+    assert.equal(output, "yes\n", `has_control_chars must reject ${label}`);
+  }
+
+  const accepted = ["", "Plain ASCII ~!@#$%^&*()_+", "C++ 🎮 — café · naïve"];
+  for (const value of accepted) {
+    const output = shell(
+      `if has_control_chars "$TEST_VALUE"; then echo yes; else echo no; fi`,
+      { TEST_VALUE: value },
+    );
+    assert.equal(
+      output,
+      "no\n",
+      `has_control_chars must accept ${JSON.stringify(value)}`,
+    );
+  }
+});
+
+test("vocabulary_has caches lookups, invalidates on vocabulary_dir change, and rejects empty or multi-line words", () => {
+  const secondDir = mkdtempSync(join(tmpdir(), "vocabulary-second-"));
+  writeFileSync(join(secondDir, "statuses"), "archived=Archived\n");
+  writeFileSync(join(secondDir, "career-sections"), "awards=Awards\n");
+
+  const output = shell(
+    `set -euo pipefail
+vocabulary_has statuses active && echo hit1
+vocabulary_has statuses wip && echo hit2
+vocabulary_has career-sections experience && echo hit3
+vocabulary_has statuses "" && echo bad_empty || echo reject_empty
+vocabulary_has statuses $'active\\nwip' && echo bad_nl || echo reject_nl
+vocabulary_has statuses '*' && echo bad_glob || echo reject_glob
+vocabulary_dir=${JSON.stringify(secondDir)}
+vocabulary_has statuses active && echo stale || echo invalidated
+vocabulary_has statuses archived && echo reloaded
+vocabulary_has career-sections awards && echo reloaded_hyphen`,
+    { VOCABULARY_DIR: vocabularyDir },
+  );
+
+  assert.equal(
+    output,
+    [
+      "hit1",
+      "hit2",
+      "hit3",
+      "reject_empty",
+      "reject_nl",
+      "reject_glob",
+      "invalidated",
+      "reloaded",
+      "reloaded_hyphen",
+      "",
+    ].join("\n"),
+  );
+});
+
 const bash32 = (() => {
   try {
     return execFileSync("/bin/bash", ["--version"], {
@@ -658,6 +757,123 @@ test(
       { cwd: root, encoding: "utf8" },
     );
     assert.equal(output, "a'b ~/notes");
+  },
+);
+
+test("html_escape and _html_escape escape &, <, >, and double quotes while leaving single quotes intact", () => {
+  /** @type {Array<[string, string, string]>} */
+  const cases = [
+    ["plain text", "Hello world", "Hello world"],
+    ["ampersand", "A & B & C", "A &amp; B &amp; C"],
+    [
+      "angle brackets",
+      "<script>alert(1)</script>",
+      "&lt;script&gt;alert(1)&lt;/script&gt;",
+    ],
+    ["double quotes", 'say "hi"', "say &quot;hi&quot;"],
+    ["single quotes stay unescaped", "Jenny's 'build'", "Jenny's 'build'"],
+    [
+      "combined HTML characters",
+      `AT&T <"1" & '2'>`,
+      "AT&amp;T &lt;&quot;1&quot; &amp; '2'&gt;",
+    ],
+    ["already escaped entity", "&amp;", "&amp;amp;"],
+    ["empty string", "", ""],
+    [
+      "multiline text",
+      "line 1 & <tag>\nline 2 \"quote\" 'single'",
+      "line 1 &amp; &lt;tag&gt;\nline 2 &quot;quote&quot; 'single'",
+    ],
+    ["backslashes and format chars", "a\\b %s -n", "a\\b %s -n"],
+  ];
+
+  for (const [name, input, expected] of cases) {
+    assert.equal(
+      shell(`set -u\nhtml_escape "$INPUT"`, { INPUT: input }),
+      expected,
+      `html_escape: ${name}`,
+    );
+    assert.equal(
+      shell(`set -u\nout=""\n_html_escape out "$INPUT"\nprintf '%s' "$out"`, {
+        INPUT: input,
+      }),
+      expected,
+      `_html_escape: ${name}`,
+    );
+  }
+
+  // Omitted argument under set -u produces an empty string.
+  assert.equal(shell(`set -u\nhtml_escape`), "");
+  assert.equal(
+    shell(`set -u\nout="x"\n_html_escape out\nprintf '%s' "$out"`),
+    "",
+  );
+
+  // In-place assignment into the same variable works safely.
+  assert.equal(
+    shell(
+      `set -u\ntext='a & <b> "c"'\n_html_escape text "$text"\nprintf '%s' "$text"`,
+    ),
+    "a &amp; &lt;b&gt; &quot;c&quot;",
+  );
+});
+
+test("html_escape produces identical output with patsub_replacement enabled or disabled", () => {
+  const input = `A & <"B"> 'C'`;
+  const expected = "A &amp; &lt;&quot;B&quot;&gt; 'C'";
+  for (const flag of ["-s", "-u"]) {
+    const output = shell(
+      `shopt ${flag} patsub_replacement 2>/dev/null || true\nhtml_escape "$INPUT"`,
+      { INPUT: input },
+    );
+    assert.equal(output, expected, `shopt ${flag} patsub_replacement`);
+  }
+});
+
+test("html_escape and _html_escape run in pure Bash without invoking sed", () => {
+  const input = `A & <"B"> 'C'\nline 2`;
+  const expected = "A &amp; &lt;&quot;B&quot;&gt; 'C'\nline 2";
+  assert.equal(
+    shell(`PATH=""\nhtml_escape "$INPUT"`, { INPUT: input }),
+    expected,
+  );
+  assert.equal(
+    shell(`PATH=""\n_html_escape out "$INPUT"\nprintf '%s' "$out"`, {
+      INPUT: input,
+    }),
+    expected,
+  );
+});
+
+test(
+  "html_escape and _html_escape survive the bash 3.2 compatibility floor",
+  { skip: bash32 ? false : "/bin/bash is not bash 3.2" },
+  () => {
+    const input = `AT&T <"1" & '2'>\nline 2`;
+    const expected = "AT&amp;T &lt;&quot;1&quot; &amp; '2'&gt;\nline 2";
+    const escaped = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        `set -u\nsource ./scripts/lib.sh\nPATH=""\nhtml_escape "$1"`,
+        "modules-test",
+        input,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(escaped, expected);
+
+    const inPlace = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        `set -u\nsource ./scripts/lib.sh\nPATH=""\n_html_escape out "$1"\nprintf '%s' "$out"`,
+        "modules-test",
+        input,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(inPlace, expected);
   },
 );
 
@@ -1811,4 +2027,77 @@ test("scripts/sitemap.sh requires SITE_HOST even when BLOG_HOST is set", (t) => 
     /error: SITE_HOST is required to write the sitemap/,
   );
   assert.doesNotMatch(result.stderr, /BLOG_HOST/);
+});
+
+function renderFilterBar(script, env = {}) {
+  return shellIn(tabsModule, `source "${lib}"\nsource "${routes}"\n${script}`, {
+    SITE_ROOT: root,
+    VOCABULARY_DIR: vocabularyDir,
+    DIST: join(tmpdir(), "filter-bar-dist"),
+    ...env,
+  });
+}
+
+test("filter_bar marks All current when active is empty or omitted", () => {
+  const expected =
+    '        <nav aria-label="Categories">\n' +
+    '          <ul class="filters">\n' +
+    '            <li><a href="/work/projects/" aria-current="page">All</a></li>\n' +
+    '            <li><a href="/work/games/">Games</a></li>\n' +
+    '            <li><a href="/work/sound/">Sound</a></li>\n' +
+    "          </ul>\n" +
+    "        </nav>\n";
+
+  assert.equal(
+    renderFilterBar(`filter_bar "Categories" work categories ""`),
+    expected,
+  );
+  assert.equal(
+    renderFilterBar(`filter_bar "Categories" work categories`),
+    expected,
+  );
+});
+
+test("filter_bar marks the matching item current when active is set", () => {
+  const html = renderFilterBar(
+    `filter_bar "Career sections" career career-sections skills`,
+  );
+  assert.equal(
+    html,
+    '        <nav aria-label="Career sections">\n' +
+      '          <ul class="filters">\n' +
+      '            <li><a href="/work/career/">All</a></li>\n' +
+      '            <li><a href="/work/career/experience/">Experience</a></li>\n' +
+      '            <li><a href="/work/career/skills/" aria-current="page">Skills</a></li>\n' +
+      "          </ul>\n" +
+      "        </nav>\n",
+  );
+});
+
+test("filter_bar escapes HTML metacharacters in aria-label and labels", () => {
+  const dir = mkdtempSync(join(tmpdir(), "filter-bar-escape-"));
+  writeFileSync(
+    join(dir, "categories"),
+    'games=Games & <span data-canary="1">Fun</span>\n',
+  );
+  writeFileSync(join(dir, "career-sections"), "experience=Experience\n");
+  const html = renderFilterBar(`filter_bar 'Cat & "More"' work categories ""`, {
+    VOCABULARY_DIR: dir,
+  });
+  assert.match(html, /<nav aria-label="Cat &amp; &quot;More&quot;">/);
+  assert.match(
+    html,
+    /<li><a href="\/work\/games\/">Games &amp; &lt;span data-canary=&quot;1&quot;&gt;Fun&lt;\/span&gt;<\/a><\/li>/,
+  );
+});
+
+test("filter_bar returns non-zero when route_address fails", () => {
+  assert.throws(() =>
+    renderFilterBar(`filter_bar "Unknown" nonsense categories ""`),
+  );
+  assert.throws(() =>
+    renderFilterBar(
+      `route_address() { [[ \${2:-} == sound ]] && return 1; printf '/work/%s/\\n' "\${2:-projects}"; }\nfilter_bar "Categories" work categories ""`,
+    ),
+  );
 });

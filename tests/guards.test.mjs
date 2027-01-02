@@ -952,6 +952,82 @@ test("the build succeeds when DIST is accessed through a symlink", (t) => {
   );
 });
 
+test("scripts/stage.sh stays within its external-process budget across multiple projects", (t) => {
+  const projectCount = 6;
+  const content = withTempDir(t, "portfolio-stage-budget-");
+  const staging = withTempDir(t, "portfolio-stage-budget-stg-");
+  const meta = withTempDir(t, "portfolio-stage-budget-meta-");
+  const shimDir = withTempDir(t, "portfolio-stage-budget-bin-");
+  const logFile = join(shimDir, "calls.log");
+
+  for (let i = 1; i <= projectCount; i += 1) {
+    writeProject(
+      content,
+      `project-${i}`,
+      `year: 2026
+status: shipped
+category: software
+tags: [bash, perf]
+links:
+  - title: 'Repo ${i}'
+    url: 'https://example.com/${i}'`,
+      `# Project ${i}\n\nOpening paragraph for project ${i}.\n`,
+    );
+  }
+
+  const tracked = ["awk", "basename", "cut", "grep", "head", "mkdir", "sed"];
+  const realPath = process.env.PATH ?? "/usr/bin:/bin";
+  for (const tool of tracked) {
+    const shimPath = join(shimDir, tool);
+    writeFileSync(
+      shimPath,
+      `#!/bin/sh
+printf '%s\\n' '${tool}' >> ${JSON.stringify(logFile)}
+PATH=${JSON.stringify(realPath)} exec ${tool} "$@"
+`,
+    );
+    chmodSync(shimPath, 0o755);
+  }
+
+  const result = spawnSync(
+    join(root, "scripts", "stage.sh"),
+    [content, staging, meta],
+    {
+      cwd: root,
+      env: { ...process.env, PATH: `${shimDir}:${realPath}` },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, `stage.sh failed: ${result.stderr}`);
+
+  const counts = Object.fromEntries(tracked.map((tool) => [tool, 0]));
+  if (existsSync(logFile)) {
+    for (const line of readFileSync(logFile, "utf8").trim().split("\n")) {
+      if (line in counts) counts[line] += 1;
+    }
+  }
+
+  assert.equal(counts.basename, 0, "stage.sh must not spawn basename");
+  assert.equal(counts.head, 0, "stage.sh must not spawn head");
+  assert.ok(
+    counts.sed <= 1,
+    `stage.sh should spawn sed at most once (for .catalogue.usv), saw ${counts.sed}`,
+  );
+  assert.ok(
+    counts.cut <= 1,
+    `stage.sh should spawn cut at most once (for .catalogue.usv), saw ${counts.cut}`,
+  );
+  assert.equal(counts.grep, 0, "stage.sh must not spawn grep");
+  assert.ok(
+    counts.mkdir <= 1,
+    `stage.sh should spawn mkdir at most once, saw ${counts.mkdir}`,
+  );
+  assert.ok(
+    counts.awk <= projectCount * 4,
+    `stage.sh should spawn at most ${projectCount * 4} awk processes, saw ${counts.awk}`,
+  );
+});
+
 test("vendored jenny handles drafts, scheduled posts, duplicate slugs, incremental bloglock rebuilds, quoted titles, and tags", (t) => {
   const staging = withTempDir(t, "portfolio-jenny-behavior-");
   const dist = withTempDir(t, "portfolio-jenny-behavior-dist-");
