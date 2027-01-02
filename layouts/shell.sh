@@ -173,6 +173,7 @@ shell_sheet_open() {
   now_href=$(route_address now) || return 1
   cat <<EOF
     <div class="sheet">
+      <a class="skip-link" href="#main-content">Skip to main content</a>
       <header class="site-header">
         <nav aria-label="Primary">
           <a href="$home_href"$(current_page_attr "$section" home)>$site_name_html</a>
@@ -182,7 +183,7 @@ shell_sheet_open() {
         </nav>
         $(palette_strip)
       </header>
-      <main>
+      <main id="main-content" tabindex="-1">
 EOF
 }
 

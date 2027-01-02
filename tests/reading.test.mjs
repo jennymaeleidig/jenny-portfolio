@@ -156,6 +156,77 @@ describe("built site", () => {
     }
   });
 
+  test("every page offers a skip link to main content before the header", () => {
+    for (const file of htmlFiles) {
+      const html = readFileSync(file, "utf8");
+      const skipLink = '<a class="skip-link" href="#main-content">';
+      const header = '<header class="site-header">';
+
+      assert.ok(
+        html.includes(skipLink),
+        `${relative(root, file)} includes a skip link to #main-content`,
+      );
+      assert.ok(
+        html.includes(header),
+        `${relative(root, file)} includes the site header`,
+      );
+      assert.ok(
+        html.indexOf(skipLink) < html.indexOf(header),
+        `${relative(root, file)} places the skip link before the site header`,
+      );
+      assert.match(
+        html,
+        /<main id="main-content" tabindex="-1">/,
+        `${relative(root, file)} exposes a focusable #main-content landmark`,
+      );
+    }
+  });
+
+  test("the skip link reveals on keyboard focus and bypasses client-side navigation", () => {
+    assert.match(
+      siteCss,
+      /\.skip-link:focus,\s*\.skip-link:focus-visible\s*\{[^}]*background:\s*var\(--ink\)[^}]*color:\s*var\(--paper\)/s,
+      "the focused skip link uses high-contrast ink and paper tokens",
+    );
+    assert.match(
+      siteCss,
+      /\.site-header\s*\{[^}]*margin-top:\s*0/s,
+      "the site header resets margin-top to counter the global sibling rule",
+    );
+    const print = siteCss.slice(siteCss.indexOf("@media print"));
+    assert.match(
+      print,
+      /\.skip-link,[^{]*\{[^}]*display:\s*none/s,
+      "print hides the skip link",
+    );
+
+    const { env, fetchCalls, controller } = setupNav({
+      url: "https://example.com/about/",
+    });
+    const skipLink = new FakeElement("a", {
+      className: "skip-link",
+      href: "https://example.com/about/#main-content",
+    });
+    env.document.body.append(skipLink);
+
+    const click = new FakeEvent("click", { target: skipLink });
+    env.document.dispatchEvent(click);
+    assert.equal(
+      click.defaultPrevented,
+      false,
+      "clicking the skip link lets the browser jump and focus #main-content",
+    );
+    assert.equal(fetchCalls.length, 0, "the skip link does not trigger fetch");
+
+    env.location.href = "https://example.com/about/#main-content";
+    env.window.dispatchEvent(new FakeEvent("popstate"));
+    assert.equal(
+      fetchCalls.length,
+      0,
+      "popstate ignores hash-only history entries",
+    );
+    controller.destroy();
+  });
   test("every page carries a persistent route announcer outside main", () => {
     for (const file of htmlFiles) {
       const html = readFileSync(file, "utf8");

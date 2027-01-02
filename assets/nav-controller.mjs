@@ -65,6 +65,7 @@ export function createNavController({
 
   /** @type {AbortController | null} */
   let controller = null;
+  let activeRoute = location.pathname + location.search;
 
   /**
    * @param {HTMLAnchorElement} link
@@ -158,6 +159,7 @@ export function createNavController({
       };
 
       if (push) history.pushState({ scrollY }, "", url);
+      activeRoute = location.pathname + location.search;
 
       if (viewTransitions && !reducedMotion.matches) {
         await document.startViewTransition(swap).finished;
@@ -207,6 +209,9 @@ export function createNavController({
 
   /** @param {PopStateEvent} event */
   const onPopState = (event) => {
+    const nextRoute = location.pathname + location.search;
+    if (nextRoute === activeRoute) return;
+    activeRoute = nextRoute;
     navigate(location.href, {
       push: false,
       scrollY: event.state?.scrollY ?? 0,
