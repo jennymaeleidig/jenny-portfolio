@@ -4,8 +4,6 @@
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "$SITE_ROOT/scripts/lib.sh"
-# shellcheck source=/dev/null
 source "$SITE_ROOT/layouts/shell.sh"
 
 route=${1:?a route is required}

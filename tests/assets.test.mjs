@@ -2,8 +2,7 @@
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { DARK, LIGHT } from "../assets/theme-core.mjs";
 import { PERSPECTIVE } from "../assets/wheel-core.mjs";
@@ -21,6 +20,7 @@ import {
   root,
   sharedSite,
   walk,
+  withTempDir,
 } from "./support/site.mjs";
 
 async function setupSky({
@@ -89,8 +89,8 @@ async function setupSky({
   return { env, sky, canvas, globalTarget, scenes, renders, controller };
 }
 
-test("a SKY_LEVERS=1 build carries the levers on every page", () => {
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-levers-"));
+test("a SKY_LEVERS=1 build carries the levers on every page", (t) => {
+  const dist = withTempDir(t, "portfolio-levers-");
   build(dist, { SKY_LEVERS: "1" });
 
   const pages = walk(dist).filter(

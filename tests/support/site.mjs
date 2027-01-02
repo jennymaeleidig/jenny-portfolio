@@ -64,6 +64,12 @@ export function buildFixture(content, dist) {
   });
 }
 
+export function withTempDir(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
 export function writeProject(content, slug, frontmatter, body) {
   writeFileSync(
     join(content, `${slug}.md`),

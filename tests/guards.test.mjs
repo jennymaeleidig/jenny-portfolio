@@ -9,14 +9,12 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   FIXTURE_ENV,
@@ -25,13 +23,14 @@ import {
   buildScript,
   root,
   walk,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
-test("the build fails, naming the file, when a required field is missing", () => {
+test("the build fails, naming the file, when a required field is missing", (t) => {
   for (const missing of ["year", "status", "category"]) {
-    const content = mkdtempSync(join(tmpdir(), "portfolio-missing-"));
-    const dist = mkdtempSync(join(tmpdir(), "portfolio-missing-dist-"));
+    const content = withTempDir(t, "portfolio-missing-");
+    const dist = withTempDir(t, "portfolio-missing-dist-");
     const fields = { year: "2026", status: "shipped", category: "software" };
     delete fields[missing];
     writeProject(
@@ -48,8 +47,8 @@ test("the build fails, naming the file, when a required field is missing", () =>
   }
 });
 
-test("the build fails, naming the file, on an unknown career field", () => {
-  const career = mkdtempSync(join(tmpdir(), "portfolio-career-typo-"));
+test("the build fails, naming the file, on an unknown career field", (t) => {
+  const career = withTempDir(t, "portfolio-career-typo-");
   mkdirSync(join(career, "experience"), { recursive: true });
   writeFileSync(
     join(career, "experience", "typo.md"),
@@ -63,7 +62,7 @@ colour: blue
 ---
 `,
   );
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-career-typo-dist-"));
+  const dist = withTempDir(t, "portfolio-career-typo-dist-");
 
   assert.throws(
     () => build(dist, { CAREER_DIR: career }),
@@ -76,8 +75,8 @@ colour: blue
   );
 });
 
-test("the build fails, naming the file, on a non-scalar career field", () => {
-  const career = mkdtempSync(join(tmpdir(), "portfolio-career-list-"));
+test("the build fails, naming the file, on a non-scalar career field", (t) => {
+  const career = withTempDir(t, "portfolio-career-list-");
   mkdirSync(join(career, "experience"), { recursive: true });
   writeFileSync(
     join(career, "experience", "non-scalar.md"),
@@ -92,7 +91,7 @@ tags:
 ---
 `,
   );
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-career-list-dist-"));
+  const dist = withTempDir(t, "portfolio-career-list-dist-");
 
   assert.throws(
     () => build(dist, { CAREER_DIR: career }),
@@ -105,9 +104,9 @@ tags:
   );
 });
 
-test("the build fails on a filename outside ^[a-z0-9-]+$", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-filename-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-filename-dist-"));
+test("the build fails on a filename outside ^[a-z0-9-]+$", (t) => {
+  const content = withTempDir(t, "portfolio-filename-");
+  const dist = withTempDir(t, "portfolio-filename-dist-");
   writeProject(
     content,
     "Broadcast Live",
@@ -122,10 +121,10 @@ category: games`,
   assert.match(result.stderr, /Broadcast Live\.md/);
 });
 
-test("the build fails on a Tags: line with shell metacharacters and does not execute it", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-tags-cmdi-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-tags-cmdi-dist-"));
-  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-tags-canary-"));
+test("the build fails on a Tags: line with shell metacharacters and does not execute it", (t) => {
+  const content = withTempDir(t, "portfolio-tags-cmdi-");
+  const dist = withTempDir(t, "portfolio-tags-cmdi-dist-");
+  const canaryDir = withTempDir(t, "portfolio-tags-canary-");
   const canaryPath = join(canaryDir, "cmdi-canary.txt");
   const encodedPath = canaryPath.slice(1).split("/").join("${s}");
   const payload = `x;s=$(pwd);s=\${s:0:1};echo\${IFS}injected>\${s}${encodedPath}`;
@@ -150,10 +149,10 @@ category: software`,
   );
 });
 
-test("the build fails on a Tags: line with path traversal and writes nothing outside staging", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-tags-traversal-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-tags-traversal-dist-"));
-  const probeDir = mkdtempSync(join(tmpdir(), "portfolio-tags-probe-"));
+test("the build fails on a Tags: line with path traversal and writes nothing outside staging", (t) => {
+  const content = withTempDir(t, "portfolio-tags-traversal-");
+  const dist = withTempDir(t, "portfolio-tags-traversal-dist-");
+  const probeDir = withTempDir(t, "portfolio-tags-probe-");
   const escapeTarget = join(probeDir, "escape-canary");
 
   writeProject(
@@ -176,10 +175,10 @@ category: software`,
   );
 });
 
-test("vendored jenny ignores unsafe tag tokens and generates valid tag indexes without eval", () => {
-  const staging = mkdtempSync(join(tmpdir(), "portfolio-jenny-direct-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-jenny-direct-dist-"));
-  const customTmp = mkdtempSync(join(tmpdir(), "portfolio-jenny-direct-tmp-"));
+test("vendored jenny ignores unsafe tag tokens and generates valid tag indexes without eval", (t) => {
+  const staging = withTempDir(t, "portfolio-jenny-direct-");
+  const dist = withTempDir(t, "portfolio-jenny-direct-dist-");
+  const customTmp = withTempDir(t, "portfolio-jenny-direct-tmp-");
   const canaryPath = join(customTmp, "direct-cmdi-canary.txt");
   const escapePath = join(customTmp, "escape-canary");
   const encodedPath = canaryPath.slice(1).split("/").join("${s}");
@@ -229,11 +228,8 @@ export MARKDOWN_COMMAND="cmark-gfm"
   );
 });
 
-test("identity links come from one source that About and the front page read", () => {
-  const identity = join(
-    mkdtempSync(join(tmpdir(), "portfolio-identity-")),
-    "identity.sh",
-  );
+test("identity links come from one source that About and the front page read", (t) => {
+  const identity = join(withTempDir(t, "portfolio-identity-"), "identity.sh");
   writeFileSync(
     identity,
     `FULL_NAME="Hello Example"
@@ -248,7 +244,7 @@ ITCH=https://example.com/itch
 PRIMARY_LINKS=("GitHub"$'\t'"https://example.com/github" "LinkedIn"$'\t'"https://example.com/linkedin" "itch.io"$'\t'"https://example.com/itch")
 `,
   );
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-identity-dist-"));
+  const dist = withTempDir(t, "portfolio-identity-dist-");
 
   build(dist, { IDENTITY_FILE: identity });
 
@@ -271,9 +267,9 @@ PRIMARY_LINKS=("GitHub"$'\t'"https://example.com/github" "LinkedIn"$'\t'"https:/
   );
 });
 
-test("the build fails when a project page is not emitted", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-unemitted-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-unemitted-dist-"));
+test("the build fails when a project page is not emitted", (t) => {
+  const content = withTempDir(t, "portfolio-unemitted-");
+  const dist = withTempDir(t, "portfolio-unemitted-dist-");
   writeFileSync(
     join(content, "future-page.md"),
     `---
@@ -297,13 +293,13 @@ This page is scheduled, so jenny skips it.
   assert.match(result.stderr, /future-page/);
 });
 
-test("the build fails, naming the file, when a project cannot be staged", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-content-"));
+test("the build fails, naming the file, when a project cannot be staged", (t) => {
+  const content = withTempDir(t, "portfolio-content-");
   writeFileSync(
     join(content, "broken.md"),
     "# No frontmatter\n\nThis project cannot be dated.\n",
   );
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-broken-"));
+  const dist = withTempDir(t, "portfolio-broken-");
 
   const result = buildFixture(content, dist);
 
@@ -311,8 +307,8 @@ test("the build fails, naming the file, when a project cannot be staged", () => 
   assert.match(result.stderr, /broken\.md/);
 });
 
-test("the build cleans its output directory before generating", () => {
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-clean-"));
+test("the build cleans its output directory before generating", (t) => {
+  const dist = withTempDir(t, "portfolio-clean-");
   build(dist);
   writeFileSync(join(dist, "stale.html"), "left over from an earlier build");
 
@@ -322,7 +318,7 @@ test("the build cleans its output directory before generating", () => {
   assert.equal(statSync(join(dist, "index.html")).isFile(), true);
 });
 
-test("the build fails, naming the file, when a project title contains control characters", () => {
+test("the build fails, naming the file, when a project title contains control characters", (t) => {
   const us = "\x1f";
   const tab = "\t";
   const markerUsBlurb = '<span data-xss-marker="1">injected</span>';
@@ -359,8 +355,8 @@ category: games`,
   ];
 
   for (const [slug, frontmatter, body, markers] of cases) {
-    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
-    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    const content = withTempDir(t, `portfolio-${slug}-`);
+    const dist = withTempDir(t, `portfolio-${slug}-dist-`);
     writeProject(content, slug, frontmatter, body);
 
     const result = buildFixture(content, dist);
@@ -392,7 +388,7 @@ category: games`,
   }
 });
 
-test("the build fails, naming the file, when staged record fields contain control characters", () => {
+test("the build fails, naming the file, when staged record fields contain control characters", (t) => {
   const us = "\x1f";
   const cases = [
     [
@@ -428,8 +424,8 @@ publication: https://example.com/article${us}extra`,
   ];
 
   for (const [slug, frontmatter, body] of cases) {
-    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
-    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    const content = withTempDir(t, `portfolio-${slug}-`);
+    const dist = withTempDir(t, `portfolio-${slug}-dist-`);
     writeProject(content, slug, frontmatter, body);
 
     const result = buildFixture(content, dist);
@@ -444,9 +440,9 @@ publication: https://example.com/article${us}extra`,
   }
 });
 
-test("layouts/home.sh does not split card fields on tabs and layouts/post.sh escapes year", () => {
-  const metaDir = mkdtempSync(join(tmpdir(), "portfolio-layout-meta-"));
-  const distDir = mkdtempSync(join(tmpdir(), "portfolio-layout-dist-"));
+test("layouts/home.sh does not split card fields on tabs and layouts/post.sh escapes year", (t) => {
+  const metaDir = withTempDir(t, "portfolio-layout-meta-");
+  const distDir = withTempDir(t, "portfolio-layout-dist-");
   const identityFile = join(root, "tests", "fixtures", "site", "identity.sh");
   const tabMarker = '<span data-xss-marker="tab">injected</span>';
   const yearMarker = '<span data-xss-marker="year">2026</span>';
@@ -516,8 +512,8 @@ META_LINKS=()
   );
 });
 
-test("the build rejects cover paths that traverse outside /assets/ or point outside it", () => {
-  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-cover-canary-"));
+test("the build rejects cover paths that traverse outside /assets/ or point outside it", (t) => {
+  const canaryDir = withTempDir(t, "portfolio-cover-canary-");
   const canaryPath = join(canaryDir, "canary.txt");
   writeFileSync(canaryPath, "benign canary\n");
 
@@ -533,8 +529,8 @@ test("the build rejects cover paths that traverse outside /assets/ or point outs
   ];
 
   for (const [slug, cover] of badCases) {
-    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
-    const dist = mkdtempSync(join(tmpdir(), `portfolio-${slug}-dist-`));
+    const content = withTempDir(t, `portfolio-${slug}-`);
+    const dist = withTempDir(t, `portfolio-${slug}-dist-`);
     writeProject(
       content,
       slug,
@@ -554,9 +550,9 @@ cover: ${cover}`,
     ["stage-no-root-outside", "/scripts/build.sh"],
     ["stage-no-root-traversal", "/assets/../scripts/build.sh"],
   ]) {
-    const content = mkdtempSync(join(tmpdir(), `portfolio-${slug}-`));
-    const staging = mkdtempSync(join(tmpdir(), `portfolio-${slug}-staging-`));
-    const meta = mkdtempSync(join(tmpdir(), `portfolio-${slug}-meta-`));
+    const content = withTempDir(t, `portfolio-${slug}-`);
+    const staging = withTempDir(t, `portfolio-${slug}-staging-`);
+    const meta = withTempDir(t, `portfolio-${slug}-meta-`);
     writeProject(
       content,
       slug,
@@ -579,11 +575,11 @@ cover: ${cover}`,
   }
 });
 
-test("the build rejects About photo paths outside /assets/, with traversal, or with control characters, and accepts valid or omitted photos", () => {
-  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-photo-canary-"));
+test("the build rejects About photo paths outside /assets/, with traversal, or with control characters, and accepts valid or omitted photos", (t) => {
+  const canaryDir = withTempDir(t, "portfolio-photo-canary-");
   const canaryPath = join(canaryDir, "canary.txt");
   writeFileSync(canaryPath, "benign canary\n");
-  const minimalContent = mkdtempSync(join(tmpdir(), "portfolio-photo-proj-"));
+  const minimalContent = withTempDir(t, "portfolio-photo-proj-");
   writeProject(
     minimalContent,
     "sample",
@@ -602,9 +598,9 @@ category: software`,
   ];
 
   for (const [label, photo] of badPhotos) {
-    const dir = mkdtempSync(join(tmpdir(), `portfolio-photo-${label}-`));
+    const dir = withTempDir(t, `portfolio-photo-${label}-`);
     const aboutFile = join(dir, "about.md");
-    const dist = mkdtempSync(join(tmpdir(), `portfolio-photo-${label}-dist-`));
+    const dist = withTempDir(t, `portfolio-photo-${label}-dist-`);
     writeFileSync(
       aboutFile,
       `---
@@ -629,11 +625,9 @@ About prose.
   }
 
   // Omitted photo still builds.
-  const omittedDir = mkdtempSync(join(tmpdir(), "portfolio-photo-omitted-"));
+  const omittedDir = withTempDir(t, "portfolio-photo-omitted-");
   const omittedAbout = join(omittedDir, "about.md");
-  const omittedDist = mkdtempSync(
-    join(tmpdir(), "portfolio-photo-omitted-dist-"),
-  );
+  const omittedDist = withTempDir(t, "portfolio-photo-omitted-dist-");
   writeFileSync(omittedAbout, "About prose without a photo.\n");
   const omittedResult = spawnSync(buildScript, [omittedDist], {
     cwd: root,
@@ -652,8 +646,8 @@ About prose.
   );
 });
 
-test("the build rejects cover and photo symlinks under assets/ pointing outside SITE_ROOT/assets", () => {
-  const siteRoot = mkdtempSync(join(tmpdir(), "portfolio-symlink-site-"));
+test("the build rejects cover and photo symlinks under assets/ pointing outside SITE_ROOT/assets", (t) => {
+  const siteRoot = withTempDir(t, "portfolio-symlink-site-");
   for (const dir of ["scripts", "layouts", "vocabulary", "vendor"]) {
     cpSync(join(root, dir), join(siteRoot, dir), { recursive: true });
   }
@@ -663,7 +657,7 @@ test("the build rejects cover and photo symlinks under assets/ pointing outside 
     join(siteRoot, "assets", "sky-poster.svg"),
   );
 
-  const canaryDir = mkdtempSync(join(tmpdir(), "portfolio-symlink-canary-"));
+  const canaryDir = withTempDir(t, "portfolio-symlink-canary-");
   const canaryPath = join(canaryDir, "canary.txt");
   writeFileSync(canaryPath, "outside asset\n");
   symlinkSync(canaryPath, join(siteRoot, "assets", "escape-link.txt"));
@@ -675,8 +669,8 @@ test("the build rejects cover and photo symlinks under assets/ pointing outside 
   const isolatedBuild = join(siteRoot, "scripts", "build.sh");
 
   // 1. Cover symlink escaping assets/ must fail.
-  const coverContent = mkdtempSync(join(tmpdir(), "portfolio-sym-cover-"));
-  const coverDist = mkdtempSync(join(tmpdir(), "portfolio-sym-cover-dist-"));
+  const coverContent = withTempDir(t, "portfolio-sym-cover-");
+  const coverDist = withTempDir(t, "portfolio-sym-cover-dist-");
   writeProject(
     coverContent,
     "sym-cover",
@@ -698,9 +692,9 @@ cover: /assets/escape-link.txt`,
   assert.match(coverResult.stderr, /sym-cover\.md/);
 
   // 2. Photo symlink escaping assets/ must fail.
-  const photoDir = mkdtempSync(join(tmpdir(), "portfolio-sym-photo-"));
+  const photoDir = withTempDir(t, "portfolio-sym-photo-");
   const photoAbout = join(photoDir, "about.md");
-  const photoDist = mkdtempSync(join(tmpdir(), "portfolio-sym-photo-dist-"));
+  const photoDist = withTempDir(t, "portfolio-sym-photo-dist-");
   writeFileSync(
     photoAbout,
     `---
@@ -723,9 +717,9 @@ About prose.
   assert.match(photoResult.stderr, /About photo/);
 
   // 3. Valid /assets/ file (and symlink staying inside assets/) must still build.
-  const okContent = mkdtempSync(join(tmpdir(), "portfolio-sym-ok-"));
+  const okContent = withTempDir(t, "portfolio-sym-ok-");
   const okAbout = join(photoDir, "about-ok.md");
-  const okDist = mkdtempSync(join(tmpdir(), "portfolio-sym-ok-dist-"));
+  const okDist = withTempDir(t, "portfolio-sym-ok-dist-");
   writeProject(
     okContent,
     "valid-cover",
@@ -760,8 +754,8 @@ About prose.
   );
 });
 
-test("vocabulary labels with HTML metacharacters are escaped across work and career pages", () => {
-  const vocab = mkdtempSync(join(tmpdir(), "portfolio-vocab-escape-"));
+test("vocabulary labels with HTML metacharacters are escaped across work and career pages", (t) => {
+  const vocab = withTempDir(t, "portfolio-vocab-escape-");
   cpSync(join(root, "vocabulary"), vocab, { recursive: true });
 
   writeFileSync(
@@ -781,7 +775,7 @@ test("vocabulary labels with HTML metacharacters are escaped across work and car
       ),
   );
 
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-vocab-escape-dist-"));
+  const dist = withTempDir(t, "portfolio-vocab-escape-dist-");
   build(dist, { VOCABULARY_DIR: vocab });
 
   const workIndex = readFileSync(
@@ -833,23 +827,21 @@ test("vocabulary labels with HTML metacharacters are escaped across work and car
   );
 });
 
-test("the build fails when a vocabulary word contains non-slug characters", () => {
+test("the build fails when a vocabulary word contains non-slug characters", (t) => {
   const cases = [
     ["categories", 'canary" data-canary "=Canary\n'],
     ["career-sections", "bad/section=Bad Section\n"],
   ];
 
   for (const [domain, badLine] of cases) {
-    const vocab = mkdtempSync(join(tmpdir(), `portfolio-vocab-bad-${domain}-`));
+    const vocab = withTempDir(t, `portfolio-vocab-bad-${domain}-`);
     cpSync(join(root, "vocabulary"), vocab, { recursive: true });
     writeFileSync(
       join(vocab, domain),
       `${readFileSync(join(vocab, domain), "utf8")}${badLine}`,
     );
 
-    const dist = mkdtempSync(
-      join(tmpdir(), `portfolio-vocab-bad-${domain}-dist-`),
-    );
+    const dist = withTempDir(t, `portfolio-vocab-bad-${domain}-dist-`);
     const result = spawnSync(buildScript, [dist], {
       cwd: root,
       env: { ...process.env, ...FIXTURE_ENV, VOCABULARY_DIR: vocab },
@@ -865,13 +857,13 @@ test("the build fails when a vocabulary word contains non-slug characters", () =
   }
 });
 
-test("the build rejects vocabulary path-traversal words and writes nothing outside DIST", () => {
+test("the build rejects vocabulary path-traversal words and writes nothing outside DIST", (t) => {
   for (const [domain, entry] of [
     ["categories", "../../pt-canary=Canary"],
     ["career-sections", "../../pt-canary=Canary"],
     ["career-sections", "../../../pt-canary=Canary"],
   ]) {
-    const outRoot = mkdtempSync(join(tmpdir(), `portfolio-vocab-${domain}-`));
+    const outRoot = withTempDir(t, `portfolio-vocab-${domain}-`);
     const dist = join(outRoot, "dist");
     const vocabCopy = join(outRoot, "vocabulary");
     cpSync(join(root, "vocabulary"), vocabCopy, { recursive: true });
@@ -903,8 +895,8 @@ test("the build rejects vocabulary path-traversal words and writes nothing outsi
   }
 });
 
-test("route_output rejects traversal, empty, backslash, and relative addresses", () => {
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-route-output-"));
+test("route_output rejects traversal, empty, backslash, and relative addresses", (t) => {
+  const dist = withTempDir(t, "portfolio-route-output-");
   const routesScript = join(root, "scripts", "routes.sh");
 
   for (const badAddress of [
@@ -943,8 +935,8 @@ test("route_output rejects traversal, empty, backslash, and relative addresses",
   }
 });
 
-test("the build succeeds when DIST is accessed through a symlink", () => {
-  const base = mkdtempSync(join(tmpdir(), "portfolio-symlink-dist-"));
+test("the build succeeds when DIST is accessed through a symlink", (t) => {
+  const base = withTempDir(t, "portfolio-symlink-dist-");
   const realParent = join(base, "real");
   const linkParent = join(base, "link");
   mkdirSync(realParent);
@@ -960,12 +952,12 @@ test("the build succeeds when DIST is accessed through a symlink", () => {
   );
 });
 
-test("scripts/stage.sh stays within its external-process budget across multiple projects", () => {
+test("scripts/stage.sh stays within its external-process budget across multiple projects", (t) => {
   const projectCount = 6;
-  const content = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-"));
-  const staging = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-stg-"));
-  const meta = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-meta-"));
-  const shimDir = mkdtempSync(join(tmpdir(), "portfolio-stage-budget-bin-"));
+  const content = withTempDir(t, "portfolio-stage-budget-");
+  const staging = withTempDir(t, "portfolio-stage-budget-stg-");
+  const meta = withTempDir(t, "portfolio-stage-budget-meta-");
+  const shimDir = withTempDir(t, "portfolio-stage-budget-bin-");
   const logFile = join(shimDir, "calls.log");
 
   for (let i = 1; i <= projectCount; i += 1) {
@@ -1036,9 +1028,9 @@ PATH=${JSON.stringify(realPath)} exec ${tool} "$@"
   );
 });
 
-test("vendored jenny handles drafts, scheduled posts, duplicate slugs, incremental bloglock rebuilds, quoted titles, and tags", () => {
-  const staging = mkdtempSync(join(tmpdir(), "portfolio-jenny-behavior-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-jenny-behavior-dist-"));
+test("vendored jenny handles drafts, scheduled posts, duplicate slugs, incremental bloglock rebuilds, quoted titles, and tags", (t) => {
+  const staging = withTempDir(t, "portfolio-jenny-behavior-");
+  const dist = withTempDir(t, "portfolio-jenny-behavior-dist-");
   const jennyBin = join(root, "vendor", "jenny", "bin", "jenny");
 
   writeFileSync(
@@ -1150,8 +1142,8 @@ export MARKDOWN_COMMAND="cmark-gfm"
   assert.notEqual(lockAfterSecond[1], lockAfterFirst[1]);
 });
 
-test("vendored jenny bounds per-post helper subprocesses", () => {
-  const base = mkdtempSync(join(tmpdir(), "portfolio-jenny-subprocs-"));
+test("vendored jenny bounds per-post helper subprocesses", (t) => {
+  const base = withTempDir(t, "portfolio-jenny-subprocs-");
   const staging = join(base, "staging");
   const dist = join(base, "dist");
   const layouts = join(base, "layouts");
@@ -1295,7 +1287,7 @@ export MARKDOWN_COMMAND=${JSON.stringify(realCat)}
   );
 });
 
-test("stage.sh rejects unknown fields, unexpected lists or mappings, invalid year, and missing H1 title", () => {
+test("stage.sh rejects unknown fields, unexpected lists or mappings, invalid year, and missing H1 title", (t) => {
   const stageScript = join(root, "scripts", "stage.sh");
   /** @type {Array<[string, string, string | undefined, RegExp]>} */
   const cases = [
@@ -1347,9 +1339,9 @@ category: software`,
   ];
 
   for (const [slug, frontmatter, body, expected] of cases) {
-    const content = mkdtempSync(join(tmpdir(), `portfolio-stage-${slug}-`));
-    const staging = mkdtempSync(join(tmpdir(), `portfolio-stage-${slug}-out-`));
-    const meta = mkdtempSync(join(tmpdir(), `portfolio-stage-${slug}-meta-`));
+    const content = withTempDir(t, `portfolio-stage-${slug}-`);
+    const staging = withTempDir(t, `portfolio-stage-${slug}-out-`);
+    const meta = withTempDir(t, `portfolio-stage-${slug}-meta-`);
     writeProject(content, slug, frontmatter, body);
 
     const result = spawnSync(stageScript, [content, staging, meta, root], {
@@ -1363,10 +1355,10 @@ category: software`,
   }
 });
 
-test("stage.sh fails when the content directory has no markdown projects", () => {
-  const emptyContent = mkdtempSync(join(tmpdir(), "portfolio-empty-content-"));
-  const staging = mkdtempSync(join(tmpdir(), "portfolio-empty-staging-"));
-  const meta = mkdtempSync(join(tmpdir(), "portfolio-empty-meta-"));
+test("stage.sh fails when the content directory has no markdown projects", (t) => {
+  const emptyContent = withTempDir(t, "portfolio-empty-content-");
+  const staging = withTempDir(t, "portfolio-empty-staging-");
+  const meta = withTempDir(t, "portfolio-empty-meta-");
 
   const result = spawnSync(
     join(root, "scripts", "stage.sh"),
@@ -1382,8 +1374,8 @@ test("stage.sh fails when the content directory has no markdown projects", () =>
   assert.match(result.stderr, /no projects found/);
 });
 
-test("build.sh refuses to clean '/' or its own repository root before touching disk", () => {
-  const isolatedRoot = mkdtempSync(join(tmpdir(), "portfolio-dist-guard-"));
+test("build.sh refuses to clean '/' or its own repository root before touching disk", (t) => {
+  const isolatedRoot = withTempDir(t, "portfolio-dist-guard-");
   cpSync(join(root, "scripts"), join(isolatedRoot, "scripts"), {
     recursive: true,
   });
@@ -1413,12 +1405,12 @@ test("build.sh refuses to clean '/' or its own repository root before touching d
   );
 });
 
-test("sitemap.sh fails when SITE_HOST is missing or no indexable routes exist", () => {
+test("sitemap.sh fails when SITE_HOST is missing or no indexable routes exist", (t) => {
   const sitemapScript = join(root, "scripts", "sitemap.sh");
 
   // 1. Missing SITE_HOST.
-  const noHostDist = mkdtempSync(join(tmpdir(), "portfolio-sitemap-nohost-"));
-  const noHostMeta = mkdtempSync(join(tmpdir(), "portfolio-sitemap-meta-"));
+  const noHostDist = withTempDir(t, "portfolio-sitemap-nohost-");
+  const noHostMeta = withTempDir(t, "portfolio-sitemap-meta-");
   const baseEnv = { ...process.env };
   delete baseEnv.SITE_HOST;
   delete baseEnv.BLOG_HOST;
@@ -1443,9 +1435,7 @@ test("sitemap.sh fails when SITE_HOST is missing or no indexable routes exist", 
   assert.equal(existsSync(join(noHostDist, "robots.txt")), false);
 
   // 2. Empty indexable route list (stubbed routes.sh emitting only non-indexable routes).
-  const emptyRoutesRoot = mkdtempSync(
-    join(tmpdir(), "portfolio-sitemap-empty-root-"),
-  );
+  const emptyRoutesRoot = withTempDir(t, "portfolio-sitemap-empty-root-");
   mkdirSync(join(emptyRoutesRoot, "scripts"), { recursive: true });
   writeFileSync(
     join(emptyRoutesRoot, "scripts", "routes.sh"),
@@ -1455,9 +1445,7 @@ route_records() {
 }
 `,
   );
-  const emptyRoutesDist = mkdtempSync(
-    join(tmpdir(), "portfolio-sitemap-empty-dist-"),
-  );
+  const emptyRoutesDist = withTempDir(t, "portfolio-sitemap-empty-dist-");
   const emptyRoutesResult = spawnSync(sitemapScript, [], {
     cwd: root,
     env: {
@@ -1479,9 +1467,9 @@ route_records() {
   assert.equal(existsSync(join(emptyRoutesDist, "robots.txt")), false);
 });
 
-test("parallel layout rendering emits byte-identical HTML to POST_BUILD_JOBS=1", () => {
-  const serialDist = mkdtempSync(join(tmpdir(), "portfolio-serial-dist-"));
-  const parallelDist = mkdtempSync(join(tmpdir(), "portfolio-parallel-dist-"));
+test("parallel layout rendering emits byte-identical HTML to POST_BUILD_JOBS=1", (t) => {
+  const serialDist = withTempDir(t, "portfolio-serial-dist-");
+  const parallelDist = withTempDir(t, "portfolio-parallel-dist-");
 
   build(serialDist, { POST_BUILD_JOBS: "1" });
   build(parallelDist);
@@ -1509,8 +1497,8 @@ test("parallel layout rendering emits byte-identical HTML to POST_BUILD_JOBS=1",
   );
 });
 
-test("a failing layout under parallel execution still exits non-zero and names the file", () => {
-  const career = mkdtempSync(join(tmpdir(), "portfolio-parallel-career-typo-"));
+test("a failing layout under parallel execution still exits non-zero and names the file", (t) => {
+  const career = withTempDir(t, "portfolio-parallel-career-typo-");
   mkdirSync(join(career, "experience"), { recursive: true });
   writeFileSync(
     join(career, "experience", "parallel-typo.md"),
@@ -1524,9 +1512,7 @@ colour: blue
 ---
 `,
   );
-  const dist = mkdtempSync(
-    join(tmpdir(), "portfolio-parallel-career-typo-dist-"),
-  );
+  const dist = withTempDir(t, "portfolio-parallel-career-typo-dist-");
 
   const result = spawnSync(buildScript, [dist], {
     cwd: root,
@@ -1547,9 +1533,9 @@ colour: blue
   assert.match(result.stderr, /parallel-typo\.md/);
 });
 
-test("the build rejects invalid or zero POST_BUILD_JOBS values", () => {
+test("the build rejects invalid or zero POST_BUILD_JOBS values", (t) => {
   for (const invalid of ["0", "-1", "abc"]) {
-    const dist = mkdtempSync(join(tmpdir(), "portfolio-invalid-jobs-dist-"));
+    const dist = withTempDir(t, "portfolio-invalid-jobs-dist-");
     const result = spawnSync(buildScript, [dist], {
       cwd: root,
       env: {
