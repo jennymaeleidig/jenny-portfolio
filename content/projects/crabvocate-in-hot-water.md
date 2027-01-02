@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: games
-cover: /assets/projects/crabvocate-in-hot-water/cover.png
+cover: /assets/projects/crabvocate-in-hot-water/cover.webp
 tags:
   - godot
   - gdscript

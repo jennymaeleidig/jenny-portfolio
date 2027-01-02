@@ -251,7 +251,8 @@ frontmatter_scalars() {
 frontmatter_value() {
   local scalars
   scalars=$(frontmatter_scalars "$1") || return 1
-  printf '%s\n' "$scalars" | awk -F'\t' -v want="$2" '$1 == want { print $2; exit }'
+  [[ -n $scalars ]] || return 0
+  awk -F'\t' -v want="$2" '$1 == want { print $2; exit }' <<< "$scalars"
 }
 
 # A page's body, dropping its frontmatter.

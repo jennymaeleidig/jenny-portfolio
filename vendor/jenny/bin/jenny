@@ -52,6 +52,7 @@ fi
 [ "$(which gdate 2>/dev/null)" ] && DATE=$(which gdate) || DATE=$(which date)
 [ "$(which md5 2>/dev/null)" ] && SUM=$(which md5) || SUM=$(which md5sum)
 [ "$(which ggrep 2>/dev/null)" ] && GREP=$(which ggrep) || GREP=$(which grep)
+TODAY=$($DATE +"%Y%m%d")
 
 function usage() {
   echo "$(basename $0) usage:" && grep " .)\ #" $0 | sed 's/) #//'  | sed 's/\ */   -/' | sed 's/ | \*//'
@@ -104,6 +105,7 @@ if source_blogrc; then
 
   # Sets up directory
   touch "$BLOG_LOCK" || exit 1
+  load_blog_lock
   mkdir -p "$DIST/post" || exit 1
   mkdir -p "$DIST/page" || exit 1
 
@@ -147,7 +149,7 @@ begin () {
   # Grabbing the array argument
   local list=("$@")
 
-  local total_post_count=$(get_total_post_count $@)
+  local total_post_count=$(get_total_post_count "$@")
   local total_page_count=$(get_total_page_count $total_post_count $POSTS_PER_PAGE)
 
   # Reset variables
@@ -155,9 +157,7 @@ begin () {
 
   # Loop through file list in expanded array
   for f in "${list[@]}"; do
-    local full_file_name=$(get_full_filename "$f")
-    local filename_sum=$(echo "$full_file_name" | $SUM | cut -d ' ' -f 1)
-    local title=$(get_title "$f")
+    local full_file_name=${f##*/}
 
     # Process source files if not working on tag index
     if [ -z "$_TAGNAME" ]; then
@@ -172,7 +172,19 @@ begin () {
         continue
       fi
 
-      local content_sum=$(cat "$f" | $SUM | cut -d ' ' -f 1)
+      local filename_sum
+      filename_sum=$($SUM <<< "$full_file_name")
+      filename_sum=${filename_sum%% *}
+      local title
+      title=$(get_title "$f")
+      local post_date
+      post_date=$(get_post_date "$f")
+      local post_date_rfc822
+      post_date_rfc822=$(get_post_date_rfc822 "$f")
+
+      local content_sum
+      content_sum=$($SUM < "$f")
+      content_sum=${content_sum%% *}
 
       echo "$T ☶ $full_file_name"
       forRendering=false
@@ -204,16 +216,25 @@ begin () {
       # If page is for rendering
       if [ "$forRendering" = "true" ]; then
         local destination="$_DIST/post/$slug.html"
-        render "$f" "$destination" "$title" "$slug" "$tags" || return $?
+        render "$f" "$destination" "$title" "$slug" "$tags" "$post_date" "$post_date_rfc822" || return $?
         if [ "$lock_action" = "add" ]; then
-          echo "$slug $filename_sum $content_sum" >> "$BLOG_LOCK" || return 1
+          lock_add "$slug" "$filename_sum" "$content_sum" || return 1
         elif [ "$lock_action" = "update" ]; then
-          $SED -i "/$filename_sum/d" "$BLOG_LOCK" || return 1
-          echo "$slug $filename_sum $content_sum" >> "$BLOG_LOCK" || return 1
+          lock_update "$slug" "$filename_sum" "$content_sum" || return 1
         fi
       fi
 
     else
+      local filename_sum
+      filename_sum=$($SUM <<< "$full_file_name")
+      filename_sum=${filename_sum%% *}
+      local title
+      title=$(get_title "$f")
+      local post_date
+      post_date=$(get_post_date "$f")
+      local post_date_rfc822
+      post_date_rfc822=$(get_post_date_rfc822 "$f")
+
       local slug=$(get_existing_slug "$filename_sum")
       echo "$T ∙ /post/$slug.html"
     fi # Checks if working on tag index
@@ -225,7 +246,8 @@ begin () {
     # Finally insert to the current index page
     _DIST=$_DIST _TAGNAME=$_TAGNAME \
       index_insert "$f" "$slug" "$title" \
-      $total_post_count $total_page_count $post_index $page || return $?
+      "$total_post_count" "$total_page_count" "$post_index" "$page" \
+      "$post_date" "$post_date_rfc822" || return $?
 
   done
 
@@ -244,7 +266,7 @@ _DIST=$DIST begin "${fileList[@]}" || exit $?
 # Now generate indexes for tags
 if compgen -G "$TAGS_TEMP_DIR/*" > /dev/null; then
   for i in "$TAGS_TEMP_DIR"/*; do
-    tag_name=$(basename "$i")
+    tag_name=${i##*/}
     mkdir -p "$DIST/tag/$tag_name" || exit $?
     fileList=()
     while IFS= read -r line || [[ -n $line ]]; do

@@ -2,7 +2,7 @@
 year: 2025
 status: active
 category: software
-cover: /assets/projects/unofficial-homestuck-collection-web/cover.png
+cover: /assets/projects/unofficial-homestuck-collection-web/cover.webp
 tags:
   - vue
   - javascript
