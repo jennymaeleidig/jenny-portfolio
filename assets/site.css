@@ -1009,6 +1009,10 @@ main > :last-child > :last-child {
   order: -1;
   flex: 0 0 100%;
   margin-left: 0;
+  /* The footer text sits inside its 24px line box with ~3px more leading than
+     the strip's bottom tap padding, so trim the text-facing margin by 3px to
+     equalize the visible gaps above and below the icon row. */
+  margin-bottom: calc(var(--line-height) / 4 - 3px);
 }
 
 .site-header[data-stacked] .sky-toggle-row .sky-toggle,

@@ -258,8 +258,8 @@ test("stacked regions show all six toggles in a centered row between text and pa
   );
   assert.match(
     css,
-    /\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*order:\s*-1[^}]*flex:\s*0 0 100%/s,
-    "footer toggle row takes its own line between the strip and the text",
+    /\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*order:\s*-1[^}]*flex:\s*0 0 100%[^}]*margin-bottom:\s*calc\(var\(--line-height\) \/ 4 - 3px\)/s,
+    "footer toggle row takes its own line and offsets the text line's extra leading",
   );
   assert.match(
     css,
