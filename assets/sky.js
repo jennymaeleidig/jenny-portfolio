@@ -17,9 +17,9 @@ import { isDark } from "./theme-core.mjs";
 import {
   SKY_DEFAULTS,
   TRANSITION_MS,
-  createBirdLayer,
   createScene,
   frameLayout,
+  rebuildSceneBirds,
   transitionMix,
 } from "./sky-core.mjs";
 
@@ -235,15 +235,7 @@ if (sky && canvas) {
     // star layer, the offsets and the renderer's surface keep their identities,
     // so tuning a bird never re-rolls the clouds or the stars.
     function rebuildBirds() {
-      scene = {
-        ...scene,
-        birdLayer: createBirdLayer({
-          cols: canvas.width,
-          rows: canvas.height,
-          cellPx,
-          config,
-        }),
-      };
+      scene = rebuildSceneBirds(scene, { config, cellPx });
       renderer.setScene(scene);
       draw();
     }

@@ -66,12 +66,14 @@ export function createCpuRenderer({
 } = {}) {
   let current = null;
   let surface = null;
+  let bands = null;
 
   function setScene(next) {
     current = next;
     const { cols, rows } = next.field;
     if (!surface || surface.cols !== cols || surface.rows !== rows) {
       surface = createSurface(cols, rows, context);
+      bands = new Uint8Array(cols * rows);
     }
     return surface;
   }
@@ -87,6 +89,7 @@ export function createCpuRenderer({
     renderFrame({
       field: current.field,
       out: surface.pixels,
+      bands,
       config,
       time,
       offset,

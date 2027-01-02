@@ -12,9 +12,9 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SITE_ROOT/scripts/routes.sh"
 
-site_host=${SITE_HOST:-${BLOG_HOST:-}}
+site_host=${SITE_HOST:-}
 if [[ -z $site_host ]]; then
-  echo "error: SITE_HOST or BLOG_HOST is required to write the sitemap" >&2
+  echo "error: SITE_HOST is required to write the sitemap" >&2
   exit 1
 fi
 site_host=${site_host%/}
@@ -31,12 +31,15 @@ if [[ -z $routes ]]; then
   exit 1
 fi
 
+site_host_html=''
+route_html=''
+_html_escape site_host_html "$site_host"
 {
   printf '<?xml version="1.0" encoding="UTF-8"?>\n'
   printf '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
   while IFS= read -r route; do
-    printf '  <url><loc>%s%s</loc></url>\n' \
-      "$(html_escape "$site_host")" "$(html_escape "$route")"
+    _html_escape route_html "$route"
+    printf '  <url><loc>%s%s</loc></url>\n' "$site_host_html" "$route_html"
   done <<< "$routes"
   printf '</urlset>\n'
 } > "$DIST/sitemap.xml"

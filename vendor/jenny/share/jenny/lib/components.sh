@@ -7,19 +7,27 @@ render () {
   local title=$3
   local slug=$4
   local tags=$5
-  # Copy source file to a temp file
-  cp "$file" "$SOURCE_TEMP_FILE"
-  local status=$?
-  if [ "$status" -ne 0 ]; then
-    echo "$T Error: failed to copy $file" >&2
-    return "$status"
+  local post_date=$6
+  local post_date_rfc822=$7
+
+  if [[ -z $post_date ]]; then
+    post_date=$(get_post_date "$file") || return $?
+  fi
+  if [[ -z $post_date_rfc822 ]]; then
+    post_date_rfc822=$(get_post_date_rfc822 "$file") || return $?
   fi
 
-  # Delete the tagline from the temp file
-  $SED -i '/^tags\: .*/d' "$SOURCE_TEMP_FILE"
+  # Copy source file to temp file while stripping tags: lines
+  local line status
+  {
+    while IFS= read -r line || [[ -n $line ]]; do
+      [[ $line == "tags: "* ]] && continue
+      printf '%s\n' "$line"
+    done < "$file"
+  } > "$SOURCE_TEMP_FILE"
   status=$?
   if [ "$status" -ne 0 ]; then
-    echo "$T Error: failed to strip tags from $file" >&2
+    echo "$T Error: failed to copy and strip tags from $file" >&2
     return "$status"
   fi
 
@@ -31,18 +39,31 @@ render () {
     return "$status"
   fi
 
-  # Delete the tag
-  $SED -i 's/<h1.*>.*<\/h1>//' "$RENDER_TEMP_FILE"
+  # Read rendered HTML while deleting <h1.*>.*</h1>
+  local post_contents=""
+  local has_content=0
+  local prefix suffix tmp_out
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == *"<h1"*">"*"</h1>"* ]]; then
+      prefix=${line%%"<h1"*}
+      suffix=${line##*"</h1>"}
+      line="${prefix}${suffix}"
+    fi
+    if (( has_content )); then
+      post_contents+=$'\n'"$line"
+    else
+      post_contents=$line
+      has_content=1
+    fi
+  done < "$RENDER_TEMP_FILE"
   status=$?
   if [ "$status" -ne 0 ]; then
-    echo "$T Error: failed to strip h1 from rendered $file" >&2
+    echo "$T Error: failed to read rendered HTML for $file" >&2
     return "$status"
   fi
-
-  local post_date post_date_rfc822 post_contents tmp_out
-  post_date=$(get_post_date "$file") || return $?
-  post_date_rfc822=$(get_post_date_rfc822 "$file") || return $?
-  post_contents=$(cat "$RENDER_TEMP_FILE") || return $?
+  while [[ $post_contents == *$'\n' ]]; do
+    post_contents=${post_contents%$'\n'}
+  done
 
   tmp_out=$(mktemp) || {
     echo "$T Error: failed to create temp file for $destination" >&2
@@ -84,9 +105,15 @@ index_insert () {
   local total_page_count=$5
   local post_index=$6
   local page=$7
+  local post_date=$8
+  local post_date_rfc822=$9
 
-  local post_date=$(get_post_date "$file")
-  local post_date_rfc822=$(get_post_date_rfc822 "$file")
+  if [[ -z $post_date ]]; then
+    post_date=$(get_post_date "$file") || return $?
+  fi
+  if [[ -z $post_date_rfc822 ]]; then
+    post_date_rfc822=$(get_post_date_rfc822 "$file") || return $?
+  fi
   local is_page_new=$(( $post_index % $POSTS_PER_PAGE ))
   local url_prefix=""
   local root="./.."
@@ -97,8 +124,12 @@ index_insert () {
     root="."
   fi
 
+  local dq='"'
+  local esc_dq='\"'
+  local escaped_title=${title//$dq/$esc_dq}
+
   # Create the export line for the index.sh template
-  IndexList+=("POST_URL=\"$url_prefix/post/$slug.html\" POST_TITLE=\"$(echo $title | sed 's#\"#\\\"#')\" POST_DATE=\"$post_date\" POST_DATE_RFC822=\"$post_date_rfc822\" TAGNAME=\"$_TAGNAME\"")
+  IndexList+=("POST_URL=\"$url_prefix/post/$slug.html\" POST_TITLE=\"$escaped_title\" POST_DATE=\"$post_date\" POST_DATE_RFC822=\"$post_date_rfc822\" TAGNAME=\"$_TAGNAME\"")
 
   # Create page when we have enough for a page
   # Or when we don't have any more

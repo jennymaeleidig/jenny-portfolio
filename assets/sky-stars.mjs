@@ -139,7 +139,28 @@ export function build({ cols, rows, cellPx, config = SKY_DEFAULTS }) {
     }
   }
 
-  const layer = { peak, tint, owner, stars };
+  let occupiedCount = 0;
+  for (let i = 0; i < owner.length; i += 1) {
+    if (owner[i] >= 0) occupiedCount += 1;
+  }
+
+  const occupiedIndex = new Int32Array(occupiedCount);
+  const occupiedBayer = new Float32Array(occupiedCount);
+  let occupied = 0;
+  for (let y = 0; y < rows; y += 1) {
+    const ditherRow = (y & 3) * 4;
+    const rowOffset = y * cols;
+    for (let x = 0; x < cols; x += 1) {
+      const index = rowOffset + x;
+      if (owner[index] >= 0) {
+        occupiedIndex[occupied] = index;
+        occupiedBayer[occupied] = BAYER4[ditherRow + (x & 3)];
+        occupied += 1;
+      }
+    }
+  }
+
+  const layer = { peak, tint, owner, stars, occupiedIndex, occupiedBayer };
 
   layer.paint = (frame) => paintStars(layer, frame);
 
@@ -225,37 +246,35 @@ export function updateStarGains(layer, config = SKY_DEFAULTS, time = 0) {
 function paintStars(layer, frame) {
   updateStarGains(layer, frame.config, frame.time);
 
-  const { pixels, cols, rows, bands, clearColour, blend, config } = frame;
+  const { pixels, bands, clearColour, blend, config } = frame;
   const starDither = config.starDither / 100;
+  const { owner, peak, tint, stars, occupiedIndex, occupiedBayer } = layer;
 
-  for (let y = 0; y < rows; y += 1) {
-    const ditherRow = (y & 3) * 4;
-    for (let x = 0; x < cols; x += 1) {
-      const index = y * cols + x;
-      if (bands[index] !== 0) continue;
+  for (let i = 0; i < occupiedIndex.length; i += 1) {
+    const index = occupiedIndex[i];
+    if (bands[index] !== 0) continue;
 
-      const owner = layer.owner[index];
-      if (owner < 0) continue;
+    const starOwner = owner[index];
+    if (starOwner < 0) continue;
 
-      const value = layer.peak[index] * layer.stars[owner].gain;
-      const level = toneIndex(
-        value,
-        STAR_THRESHOLDS,
-        starDither,
-        BAYER4[ditherRow + (x & 3)],
-      );
-      let starColour = null;
-      if (level === 2) starColour = STAR_TINTS[layer.tint[index]];
-      else if (level === 1) starColour = STAR_DIM;
-      if (starColour === null) continue;
+    const value = peak[index] * stars[starOwner].gain;
+    const level = toneIndex(
+      value,
+      STAR_THRESHOLDS,
+      starDither,
+      occupiedBayer[i],
+    );
+    let starColour = null;
+    if (level === 2) starColour = STAR_TINTS[tint[index]];
+    else if (level === 1) starColour = STAR_DIM;
+    if (starColour === null) continue;
 
-      // A star fades in over the clear band, so at a partial mix it is a
-      // blend of its own tint and the band it sits on.
-      const colour = lerpColour(clearColour, starColour, blend);
-      const pixel = index * 4;
-      pixels[pixel] = colour[0];
-      pixels[pixel + 1] = colour[1];
-      pixels[pixel + 2] = colour[2];
-    }
+    // A star fades in over the clear band, so at a partial mix it is a
+    // blend of its own tint and the band it sits on.
+    const colour = lerpColour(clearColour, starColour, blend);
+    const pixel = index * 4;
+    pixels[pixel] = colour[0];
+    pixels[pixel + 1] = colour[1];
+    pixels[pixel + 2] = colour[2];
   }
 }

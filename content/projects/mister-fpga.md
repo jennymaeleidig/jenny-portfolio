@@ -2,7 +2,7 @@
 year: 2024
 status: active
 category: hardware
-cover: /assets/projects/mister-fpga/cover.jpg
+cover: /assets/projects/mister-fpga/cover.webp
 tags:
   - mister fpga
   - fpga

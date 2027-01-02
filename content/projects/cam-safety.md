@@ -2,7 +2,7 @@
 year: 2026
 status: study
 category: games
-cover: /assets/projects/cam-safety/cover.png
+cover: /assets/projects/cam-safety/cover.webp
 tags:
   - twine
   - tweego

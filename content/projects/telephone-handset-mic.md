@@ -2,7 +2,7 @@
 year: 2025
 status: shipped
 category: hardware
-cover: /assets/projects/telephone-handset-mic/cover.jpg
+cover: /assets/projects/telephone-handset-mic/cover.webp
 tags:
   - telephone
   - microphone
