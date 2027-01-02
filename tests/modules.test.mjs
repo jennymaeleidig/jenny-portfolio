@@ -628,6 +628,104 @@ test("a sidecar value is shell-quoted so a leading tilde cannot expand", () => {
   assert.equal(shell(`shell_quote '~'`), "'~'");
 });
 
+test("shell_quote preserves quotes, tildes, backslashes, and ampersands across patsub_replacement modes", () => {
+  const cases = [
+    "",
+    "~",
+    "~/notes",
+    "a'b",
+    "'''",
+    "back\\slash & amp",
+    "a'b & c\\d ~e",
+    "$HOME `uname` $(id)",
+  ];
+  for (const input of cases) {
+    for (const mode of ["on", "off"]) {
+      const toggle =
+        mode === "on"
+          ? "shopt -s patsub_replacement 2>/dev/null || true"
+          : "shopt -u patsub_replacement 2>/dev/null || true";
+      const output = shell(
+        `${toggle}\nvalue=$(shell_quote "$TEST_INPUT")\neval "result=$value"\nprintf '%s' "$result"`,
+        { TEST_INPUT: input },
+      );
+      assert.equal(
+        output,
+        input,
+        `shell_quote round-trip failed (patsub_replacement ${mode}) for ${JSON.stringify(input)}`,
+      );
+    }
+  }
+});
+
+test("has_control_chars rejects ASCII control characters and accepts UTF-8 text", () => {
+  const rejected = [
+    ["tab", "a\tb"],
+    ["newline", "a\nb"],
+    ["carriage return", "a\rb"],
+    ["SOH", "a\x01b"],
+    ["unit separator", "a\x1fb"],
+    ["DEL", "a\x7fb"],
+  ];
+  for (const [label, value] of rejected) {
+    const output = shell(
+      `if has_control_chars "$TEST_VALUE"; then echo yes; else echo no; fi`,
+      { TEST_VALUE: value },
+    );
+    assert.equal(output, "yes\n", `has_control_chars must reject ${label}`);
+  }
+
+  const accepted = ["", "Plain ASCII ~!@#$%^&*()_+", "C++ 🎮 — café · naïve"];
+  for (const value of accepted) {
+    const output = shell(
+      `if has_control_chars "$TEST_VALUE"; then echo yes; else echo no; fi`,
+      { TEST_VALUE: value },
+    );
+    assert.equal(
+      output,
+      "no\n",
+      `has_control_chars must accept ${JSON.stringify(value)}`,
+    );
+  }
+});
+
+test("vocabulary_has caches lookups, invalidates on vocabulary_dir change, and rejects empty or multi-line words", () => {
+  const secondDir = mkdtempSync(join(tmpdir(), "vocabulary-second-"));
+  writeFileSync(join(secondDir, "statuses"), "archived=Archived\n");
+  writeFileSync(join(secondDir, "career-sections"), "awards=Awards\n");
+
+  const output = shell(
+    `set -euo pipefail
+vocabulary_has statuses active && echo hit1
+vocabulary_has statuses wip && echo hit2
+vocabulary_has career-sections experience && echo hit3
+vocabulary_has statuses "" && echo bad_empty || echo reject_empty
+vocabulary_has statuses $'active\\nwip' && echo bad_nl || echo reject_nl
+vocabulary_has statuses '*' && echo bad_glob || echo reject_glob
+vocabulary_dir=${JSON.stringify(secondDir)}
+vocabulary_has statuses active && echo stale || echo invalidated
+vocabulary_has statuses archived && echo reloaded
+vocabulary_has career-sections awards && echo reloaded_hyphen`,
+    { VOCABULARY_DIR: vocabularyDir },
+  );
+
+  assert.equal(
+    output,
+    [
+      "hit1",
+      "hit2",
+      "hit3",
+      "reject_empty",
+      "reject_nl",
+      "reject_glob",
+      "invalidated",
+      "reloaded",
+      "reloaded_hyphen",
+      "",
+    ].join("\n"),
+  );
+});
+
 const bash32 = (() => {
   try {
     return execFileSync("/bin/bash", ["--version"], {
