@@ -1,20 +1,20 @@
 // The catalogue: rows, blurbs and articles that link out
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   build,
   buildFixture,
   cataloguePage,
   catalogueRows,
+  withTempDir,
   writeProject,
 } from "./support/site.mjs";
 
-test("the catalogue is a four-column table and a category page has three", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-headers-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-headers-dist-"));
+test("the catalogue is a four-column table and a category page has three", (t) => {
+  const content = withTempDir(t, "portfolio-headers-");
+  const dist = withTempDir(t, "portfolio-headers-dist-");
   writeProject(
     content,
     "headered",
@@ -60,9 +60,9 @@ category: games`,
   assert.doesNotMatch(games, /catalogue-category/);
 });
 
-test("catalogue blurbs render inline markdown instead of showing its syntax", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-blurb-markdown-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-blurb-markdown-dist-"));
+test("catalogue blurbs render inline markdown instead of showing its syntax", (t) => {
+  const content = withTempDir(t, "portfolio-blurb-markdown-");
+  const dist = withTempDir(t, "portfolio-blurb-markdown-dist-");
   writeProject(
     content,
     "styled",
@@ -86,9 +86,9 @@ featured: true`,
   assert.match(home, /<div class="card-blurb"><p>A <em>quiet<\/em> game/);
 });
 
-test("article rows link out to the publication and have no detail page", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-articles-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-articles-dist-"));
+test("article rows link out to the publication and have no detail page", (t) => {
+  const content = withTempDir(t, "portfolio-articles-");
+  const dist = withTempDir(t, "portfolio-articles-dist-");
   writeProject(
     content,
     "a-paper",
@@ -140,9 +140,9 @@ category: software`,
   assert.match(home, /<a href="https:\/\/example\.com\/a-paper">/);
 });
 
-test("the build fails, naming the file, when an article has no publication", () => {
-  const content = mkdtempSync(join(tmpdir(), "portfolio-article-link-"));
-  const dist = mkdtempSync(join(tmpdir(), "portfolio-article-link-dist-"));
+test("the build fails, naming the file, when an article has no publication", (t) => {
+  const content = withTempDir(t, "portfolio-article-link-");
+  const dist = withTempDir(t, "portfolio-article-link-dist-");
   writeProject(
     content,
     "orphan-article",
