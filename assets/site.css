@@ -1002,7 +1002,7 @@ main > :last-child > :last-child {
     0px,
     calc(var(--notch-size) + (100% - 7 * var(--notch-size)) / 12 - 12px)
   );
-  margin-block: calc(var(--line-height) / 2);
+  margin-block: calc(var(--line-height) / 4);
 }
 
 .site-footer[data-stacked] .sky-toggle-row {

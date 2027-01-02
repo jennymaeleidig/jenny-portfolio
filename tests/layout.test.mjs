@@ -253,7 +253,7 @@ test("stacked regions show all six toggles in a centered row between text and pa
   );
   assert.match(
     css,
-    /\.site-header\[data-stacked\] \.sky-toggle-row,\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between[^}]*margin-block:\s*calc\(var\(--line-height\) \/ 2\)/s,
+    /\.site-header\[data-stacked\] \.sky-toggle-row,\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between[^}]*margin-block:\s*calc\(var\(--line-height\) \/ 4\)/s,
     "the six-toggle row sits between text and strip with equal vertical breathing room",
   );
   assert.match(
