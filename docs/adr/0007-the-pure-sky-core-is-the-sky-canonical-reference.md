@@ -69,8 +69,8 @@ because it is an upload, not a readback.
 - Adapter choice is made once per page load, and deliberately skews to the
   CPU adapter: a browser without WebGL2, a levers build, and a reader who
   already prefers reduced motion at load all get the CPU path. There is no
-  device-class gating, and a reduced-motion reader sees one settled frame
-  either way.
+  device-class gating; a reduced-motion reader sees the same settled frame,
+  and a theme switch still blends colour on the CPU path without drift.
 - `SKY_DEFAULTS` and every sky test stay pinned to the pure core. The GLSL
   kernel is never a test oracle.
 - Changes to the per-frame maths require touching the kernel as well as the

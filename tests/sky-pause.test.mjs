@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { TRANSITION_MS } from "../assets/sky-core.mjs";
 import { root, sharedSite } from "./support/site.mjs";
 
 const { htmlFiles, siteCss } = await sharedSite();
@@ -372,50 +373,79 @@ test("sky-sync restores hidden and aria-pressed on a replaced header toggle", as
   }
 });
 
-test("themechange while paused settles in one frame without restarting animation", async () => {
+test("themechange while paused crossfades the sky without restarting drift", async () => {
   const env = await mountSky({ storedPaused: "true", dark: false });
   try {
     const drawsBefore = env.draws.length;
-    const beforePixels = env.draws[drawsBefore - 1];
-
     env.setTheme(true);
-    assert.equal(
-      env.draws.length,
-      drawsBefore + 1,
-      "themechange repaints one settled frame",
+    assert.equal(env.scheduled.size, 1, "themechange schedules the crossing");
+    env.flushFrames(0);
+    env.flushFrames(0);
+    env.flushFrames(Math.floor(TRANSITION_MS / 2));
+    assert.ok(
+      env.draws.length > drawsBefore,
+      "paused crossing paints an intermediate frame",
     );
+    assert.ok(
+      env.scheduled.size >= 1,
+      "paused crossing keeps its frame loop while in flight",
+    );
+    const mid = env.draws[env.draws.length - 1];
+    env.flushFrames(TRANSITION_MS);
     assert.equal(
       env.scheduled.size,
       0,
-      "themechange while paused does not restart continuous rAF",
+      "paused crossing stops scheduling once settled",
     );
+    const settled = env.draws[env.draws.length - 1];
     assert.notDeepEqual(
-      [...env.draws[env.draws.length - 1]],
-      [...beforePixels],
-      "settled frame reflects the dark palette",
+      [...mid],
+      [...settled],
+      "crossing continues to the dark palette instead of jumping",
+    );
+    const drawsAfter = env.draws.length;
+    env.flushFrames(100);
+    assert.equal(
+      env.draws.length,
+      drawsAfter,
+      "paused sky paints no drift frames after the crossing",
     );
   } finally {
     env.cleanup();
   }
 });
 
-test("enabling prefers-reduced-motion stops animation, settles in-flight crossing, and syncs toggles", async () => {
+test("enabling prefers-reduced-motion stops drift while an in-flight crossing finishes", async () => {
   const env = await mountSky({ reducedMotion: false, dark: false });
   try {
     // Trigger a theme crossing so flight is active.
     env.setTheme(true);
-    env.flushFrames(16);
+    env.flushFrames(0);
     assert.ok(env.scheduled.size >= 1);
 
     const drawsBefore = env.draws.length;
     env.setReducedMotion(true);
-    assert.equal(env.scheduled.size, 0, "reduced motion cancels rAF");
-    assert.ok(
-      env.draws.length > drawsBefore,
-      "in-flight crossing settles immediately",
+    assert.equal(
+      env.scheduled.size,
+      1,
+      "the in-flight crossing keeps a frame loop",
     );
     assert.equal(env.headerToggle.getAttribute("aria-pressed"), "true");
     assert.equal(env.footerToggle.getAttribute("aria-pressed"), "true");
+    env.flushFrames(0);
+    env.flushFrames(TRANSITION_MS);
+    assert.ok(
+      env.draws.length > drawsBefore,
+      "the crossing paints its settled frame",
+    );
+    assert.equal(
+      env.scheduled.size,
+      0,
+      "reduced motion stops the loop once the crossing settles",
+    );
+    const drawsAfter = env.draws.length;
+    env.flushFrames(100);
+    assert.equal(env.draws.length, drawsAfter, "no drift animation remains");
   } finally {
     env.cleanup();
   }

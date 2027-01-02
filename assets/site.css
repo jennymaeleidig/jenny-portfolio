@@ -132,18 +132,21 @@
   font-size: 16px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  :root.theme-fades {
-    transition:
-      --paper 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --ink 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --accent 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --accent-bright 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --sky-1 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --sky-2 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --sky-3 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
-      --sky-4 640ms cubic-bezier(0.33333, 0, 0.66667, 1);
-  }
+/*
+ * The palette crossing is a colour blend, not motion, so it stays even when
+ * the reader prefers reduced motion: the wheel turn and sky drift are the
+ * motion that stops.
+ */
+:root.theme-fades {
+  transition:
+    --paper 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --ink 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --accent 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --accent-bright 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --sky-1 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --sky-2 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --sky-3 640ms cubic-bezier(0.33333, 0, 0.66667, 1),
+    --sky-4 640ms cubic-bezier(0.33333, 0, 0.66667, 1);
 }
 
 :root[data-theme="dark"] {
@@ -248,10 +251,8 @@ body {
   opacity: 1;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  :root.theme-fades .sky::after {
-    transition: opacity 640ms cubic-bezier(0.33333, 0, 0.66667, 1);
-  }
+:root.theme-fades .sky::after {
+  transition: opacity 640ms cubic-bezier(0.33333, 0, 0.66667, 1);
 }
 
 .sky-poster,

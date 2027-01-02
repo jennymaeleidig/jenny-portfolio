@@ -212,6 +212,17 @@ export async function createSkyController({
     return userPaused || reducedMotion.matches;
   }
 
+  // Drift and twinkle stop when motion is paused; a colour crossing still runs
+  // so the sky can fade between palettes in step with the page paper.
+  function shouldRunLoop() {
+    return (
+      Boolean(renderer) &&
+      !document.hidden &&
+      inView &&
+      (!isPaused() || flight !== null)
+    );
+  }
+
   function syncToggles() {
     const paused = isPaused();
     for (const control of toggles()) {
@@ -385,16 +396,24 @@ export async function createSkyController({
   }
 
   function tick(now) {
-    frame = requestAnimationFrame(tick);
+    frame = 0;
+    if (!shouldRunLoop()) return;
     if (!lastTime) lastTime = now;
 
     const delta = now - lastTime;
-    if (delta < 1000 / config.maxFps - 1.5) return;
+    if (delta < 1000 / config.maxFps - 1.5) {
+      frame = requestAnimationFrame(tick);
+      return;
+    }
 
     lastTime = now;
-    elapsed += delta / 1000;
-    offset += (config.speed * delta) / 1000 / cellPx;
+    if (!isPaused()) {
+      elapsed += delta / 1000;
+      offset += (config.speed * delta) / 1000 / cellPx;
+    }
+    frame = requestAnimationFrame(tick);
     draw(now);
+    if (!shouldRunLoop()) stop();
   }
 
   // Losing the GPU context stops the loop; restoring it rebuilds the scene
@@ -414,7 +433,7 @@ export async function createSkyController({
   function start() {
     stop();
     if (!renderer) return;
-    if (isPaused() || document.hidden || !inView) {
+    if (!shouldRunLoop()) {
       draw();
       return;
     }
@@ -441,17 +460,17 @@ export async function createSkyController({
     observer.observe(canvas);
   }
 
-  // Turning reduced motion on mid-flight finishes the crossing at once, so
-  // the sky never freezes half-way to night.
+  // Turning reduced motion on stops the drift, but an in-flight colour
+  // crossing finishes as a crossfade, in step with the page tokens.
   const onMotionChange = () => {
-    if (reducedMotion.matches && flight) settle(performance.now(), flight.to);
     syncToggles();
     start();
   };
   reducedMotion.addEventListener("change", onMotionChange);
 
   // Delegated click handling for both header and footer sky motion toggles.
-  // Pausing mid-flight settles any active theme crossing immediately.
+  // Pausing mid-flight freezes the drift while any active theme crossing
+  // finishes as a crossfade.
   const onClick = (event) => {
     if (typeof ElementCtor !== "function") return;
     if (!(event.target instanceof ElementCtor)) return;
@@ -465,12 +484,8 @@ export async function createSkyController({
     userPaused = !userPaused;
     writePaused(userPaused);
     syncToggles();
-    if (userPaused) {
-      if (flight) settle(performance.now(), flight.to);
-      stop();
-    } else {
-      start();
-    }
+    if (shouldRunLoop()) start();
+    else stop();
   };
   document.addEventListener("click", onClick);
   document.addEventListener("sky-sync", syncToggles);
@@ -478,9 +493,9 @@ export async function createSkyController({
   // The palette strip flips the theme without touching the field or the
   // seed; the clouds cross from one ramp to the other, and stars fade in
   // with the darkening clear band. The crossing takes the wheel's own turn
-  // time, so the sky and the strip finish as one gesture. Reduced motion, a
-  // paused sky, a hidden tab or a sky out of view all resolve the crossing
-  // in one frame.
+  // time, so the sky and the strip finish as one gesture. Reduced motion and
+  // a paused sky still cross as a colour blend, like the page paper; only a
+  // hidden tab or a sky out of view resolves the crossing in one frame.
   const onThemeChange = () => {
     const next = isDark(document.documentElement.dataset.theme);
     if (next === dark) return;
@@ -488,7 +503,7 @@ export async function createSkyController({
 
     const target = dark ? 1 : 0;
     const now = performance.now();
-    if (isPaused() || document.hidden || !inView) {
+    if (document.hidden || !inView) {
       settle(now, target);
       return;
     }
@@ -498,7 +513,7 @@ export async function createSkyController({
     // style change. One frame of wait puts the three on the same clock.
     requestAnimationFrame(() => {
       const startedAt = performance.now();
-      if (isPaused() || document.hidden || !inView) {
+      if (document.hidden || !inView) {
         settle(startedAt, target);
         return;
       }

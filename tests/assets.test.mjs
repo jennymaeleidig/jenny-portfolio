@@ -388,10 +388,23 @@ test("the sky starts its crossing on the wheel's clock", async () => {
   controller.draw(50 + TRANSITION_MS);
   assert.equal(renders[renders.length - 1].mix, 1);
 
-  // Under reduced motion, themechange settles immediately without a flight.
+  // Under reduced motion the crossing still runs as a colour blend while
+  // the drift stays frozen.
+  env.setTime(500);
   env.motionQuery().setMatches(true);
   delete env.document.documentElement.dataset.theme;
   env.document.dispatchEvent(new FakeEvent("themechange"));
+  env.setTime(510);
+  env.flushAnimationFrame(510);
+  const driftBefore = renders[renders.length - 1].time;
+  controller.draw(510 + TRANSITION_MS / 2);
+  const reducedMid = renders[renders.length - 1];
+  assert.ok(
+    reducedMid.mix > 0 && reducedMid.mix < 1,
+    `reduced motion crosses smoothly (got ${reducedMid.mix})`,
+  );
+  assert.equal(reducedMid.time, driftBefore, "reduced motion freezes drift");
+  controller.draw(510 + TRANSITION_MS);
   assert.equal(renders[renders.length - 1].mix, 0);
 });
 
@@ -1122,11 +1135,17 @@ describe("built site", () => {
       "the boot script only fades where a custom property can be interpolated",
     );
 
-    // The fade obeys the reader's motion preference.
+    // The colour crossing is a blend, not motion, so it stays under reduced
+    // motion while the wheel turn and sky drift stop.
     assert.match(
       siteCss,
-      /@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*:root\.theme-fades/,
-      "the token fade is gated behind the motion preference",
+      /(?:^|\n):root\.theme-fades\s*\{/,
+      "the token fade is a top-level rule, not gated behind a media query",
+    );
+    assert.match(
+      siteCss,
+      /(?:^|\n):root\.theme-fades \.sky::after\s*\{/,
+      "the fallback crossfade is a top-level rule, not gated behind a media query",
     );
   });
 
