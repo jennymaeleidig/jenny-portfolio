@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: sound
-cover: /assets/projects/keys-to-the-gate/cover.png
+cover: /assets/projects/keys-to-the-gate/cover.webp
 tags:
   - maya
   - 3d animation

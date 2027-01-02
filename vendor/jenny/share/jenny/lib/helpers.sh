@@ -50,16 +50,85 @@ function is_installed() {
   fi
 }
 
+LOCK_SLUGS=()
+LOCK_FN_SUMS=()
+LOCK_CONTENT_SUMS=()
+
+function load_blog_lock() {
+  LOCK_SLUGS=()
+  LOCK_FN_SUMS=()
+  LOCK_CONTENT_SUMS=()
+  local slug fn_sum content_sum
+  if [[ -f $BLOG_LOCK ]]; then
+    while read -r slug fn_sum content_sum || [[ -n $slug ]]; do
+      [[ -n $slug ]] || continue
+      LOCK_SLUGS+=("$slug")
+      LOCK_FN_SUMS+=("$fn_sum")
+      LOCK_CONTENT_SUMS+=("$content_sum")
+    done < "$BLOG_LOCK"
+  fi
+}
+
+function _lock_has_slug() {
+  local target=$1
+  local i
+  for (( i=0; i<${#LOCK_SLUGS[@]}; i++ )); do
+    if [[ ${LOCK_SLUGS[i]} == "$target" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+function lock_add() {
+  local slug=$1
+  local fn_sum=$2
+  local content_sum=$3
+  printf '%s %s %s\n' "$slug" "$fn_sum" "$content_sum" >> "$BLOG_LOCK" || return 1
+  LOCK_SLUGS+=("$slug")
+  LOCK_FN_SUMS+=("$fn_sum")
+  LOCK_CONTENT_SUMS+=("$content_sum")
+}
+
+function lock_update() {
+  local slug=$1
+  local fn_sum=$2
+  local content_sum=$3
+  local new_slugs=()
+  local new_fn_sums=()
+  local new_content_sums=()
+  local i
+  for (( i=0; i<${#LOCK_FN_SUMS[@]}; i++ )); do
+    if [[ ${LOCK_FN_SUMS[i]} != "$fn_sum" ]]; then
+      new_slugs+=("${LOCK_SLUGS[i]}")
+      new_fn_sums+=("${LOCK_FN_SUMS[i]}")
+      new_content_sums+=("${LOCK_CONTENT_SUMS[i]}")
+    fi
+  done
+  new_slugs+=("$slug")
+  new_fn_sums+=("$fn_sum")
+  new_content_sums+=("$content_sum")
+
+  {
+    for (( i=0; i<${#new_slugs[@]}; i++ )); do
+      printf '%s %s %s\n' "${new_slugs[i]}" "${new_fn_sums[i]}" "${new_content_sums[i]}"
+    done
+  } > "$BLOG_LOCK" || return 1
+
+  LOCK_SLUGS=("${new_slugs[@]}")
+  LOCK_FN_SUMS=("${new_fn_sums[@]}")
+  LOCK_CONTENT_SUMS=("${new_content_sums[@]}")
+}
+
 function get_total_post_count() {
-  local list=("$@")
-	local non_draft=($(printf "%s\n" "${list[@]}" | $GREP -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}(.*)'))
-	local count=0
-  for f1 in "${non_draft[@]}"; do
-		if ! is_scheduled "$f1"; then
-			let count++
-		fi
-	done
-	echo $count
+  local count=0
+  local f1
+  for f1 in "$@"; do
+    if ! is_draft "$f1" && ! is_scheduled "$f1"; then
+      (( count++ ))
+    fi
+  done
+  printf '%s\n' "$count"
 }
 
 function get_total_page_count() {
@@ -68,41 +137,56 @@ function get_total_page_count() {
 }
 
 function get_full_filename() {
-  echo $(basename "$1")
+  local path=$1
+  while [[ $path == */ && $path != "/" ]]; do
+    path=${path%/}
+  done
+  printf '%s\n' "${path##*/}"
 }
 
 function get_extension() {
-  echo $(get_full_filename "$1") | rev | cut -d. -f1 | rev
+  local name=${1##*/}
+  printf '%s\n' "${name##*.}"
 }
 
 function get_filename() {
-  echo $(get_full_filename "$1") | cut -d. -f1
+  local name=${1##*/}
+  printf '%s\n' "${name%%.*}"
 }
 
 function get_unique_slug() {
-  local slug=$(echo $(get_filename "$1").md | sed 's|\([0-9]\{4\}\)-\([0-9]\{2\}\)-\([0-9]\{2\}\) \(.*\).md$|\4|g' | sed 's| |-|g')
+  local name=${1##*/}
+  name=${name%%.*}
+  local slug
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2}) (.*)$'
+  if [[ $name =~ $re ]]; then
+    slug=${BASH_REMATCH[4]}
+  else
+    slug="${name}.md"
+  fi
+  slug=${slug// /-}
 
-  $GREP "^$slug " $BLOG_LOCK > /dev/null
-  if [ $? -eq 0 ]; then
+  if _lock_has_slug "$slug"; then
     # slug exists
     local i=2
-    while $GREP "^$slug-$i " $BLOG_LOCK > /dev/null; do
-      let i++
+    while _lock_has_slug "$slug-$i"; do
+      (( i++ ))
     done
-    echo "$slug-$i"
+    printf '%s\n' "$slug-$i"
   else
-    echo $slug
+    printf '%s\n' "$slug"
   fi
-
 }
 
 function get_existing_slug() {
   local filename_sum=$1
-  local match=$($GREP "$filename_sum" $BLOG_LOCK)
-  if [ $? -eq 0 ]; then
-    echo $match | cut -d " " -f 1
-    exit 0
-  fi
+  local i
+  for (( i=0; i<${#LOCK_FN_SUMS[@]}; i++ )); do
+    if [[ ${LOCK_FN_SUMS[i]} == "$filename_sum" ]]; then
+      printf '%s\n' "${LOCK_SLUGS[i]}"
+      return 0
+    fi
+  done
 }
 
 function get_id() {
@@ -110,47 +194,96 @@ function get_id() {
 }
 
 function get_timestamp() {
-  echo $(get_filename "$1") | cut -d ' ' -f -1
+  local name=${1##*/}
+  name=${name%%.*}
+  printf '%s\n' "${name%% *}"
 }
 
 function get_post_date() {
-  echo $(get_timestamp "$1") | $SED -e 's#\([0-9]\{4\}\)-\([0-9]\{2\}\)-\([0-9]\{2\}\)#\2/\3#'
+  local name=${1##*/}
+  name=${name%%.*}
+  local ts=${name%% *}
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2})(.*)$'
+  if [[ $ts =~ $re ]]; then
+    printf '%s/%s%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+  else
+    printf '%s\n' "$ts"
+  fi
 }
 
 function get_post_date_full() {
-  echo $(get_timestamp "$1") | $SED -e 's#\([0-9]\{4\}\)-\([0-9]\{2\}\)-\([0-9]\{2\}\)#\1\ \2\-\3#'
+  local name=${1##*/}
+  name=${name%%.*}
+  local ts=${name%% *}
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2})(.*)$'
+  if [[ $ts =~ $re ]]; then
+    printf '%s %s-%s%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+  else
+    printf '%s\n' "$ts"
+  fi
 }
 
 function get_post_date_int() {
-  echo $(get_timestamp "$1") | $SED -e 's#\([0-9]\{4\}\)-\([0-9]\{2\}\)-\([0-9]\{2\}\)#\1\2\3#'
+  local name=${1##*/}
+  name=${name%%.*}
+  local ts=${name%% *}
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2})(.*)$'
+  if [[ $ts =~ $re ]]; then
+    printf '%s%s%s%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+  else
+    printf '%s\n' "$ts"
+  fi
 }
 
 function get_post_date_rfc822() {
-  $DATE --rfc-822 --date="$(echo $(get_timestamp "$1") | $SED -e 's#\([0-9]\{4\}\)-\([0-9]\{2\}\)-\([0-9]\{2\}\)#\1/\2/\3#')"
+  local name=${1##*/}
+  name=${name%%.*}
+  local ts=${name%% *}
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2})(.*)$'
+  local formatted=$ts
+  if [[ $ts =~ $re ]]; then
+    formatted="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+  fi
+  ${DATE:-date} --rfc-822 --date="$formatted"
 }
 
 function get_tags() {
-  local tag_line=$(cat "$1" | $GREP -m 1 "^[Tt]ags: ")
-  echo $tag_line | $SED -e 's/[Tt]ags\: \(.*\)/\1/'
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == "Tags: "* || $line == "tags: "* ]]; then
+      printf '%s\n' "${line#*: }"
+      return 0
+    fi
+  done < "$1"
 }
 
 function is_draft() {
-	# if filename doesn't match publish pattern
-	local publish_pattern="^[0-9]{4}-[0-9]{2}-[0-9]{2}(.*)"
-	if ! [[ $(get_filename "$1") =~ $PUBLISH_PATTERN ]]; then
-		return 0 # is draft
-	else
-		return 1
-	fi
+  # if filename doesn't match publish pattern
+  local name=${1##*/}
+  name=${name%%.*}
+  if ! [[ $name =~ $PUBLISH_PATTERN ]]; then
+    return 0 # is draft
+  else
+    return 1
+  fi
 }
 
 function is_scheduled() {
-	# if the date is in the future, then it's scheduled
-	if (( $(get_post_date_int "$1") > $(date +"%Y%m%d") )); then
-		return 0 # is scheduled
-	else
-		return 1
-	fi
+  # if the date is in the future, then it's scheduled
+  local name=${1##*/}
+  name=${name%%.*}
+  local ts=${name%% *}
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2})(.*)$'
+  local post_int=$ts
+  if [[ $ts =~ $re ]]; then
+    post_int="${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+  fi
+  local today=${TODAY:-$(${DATE:-date} +"%Y%m%d")}
+  if (( 10#$post_int > 10#$today )); then
+    return 0 # is scheduled
+  else
+    return 1
+  fi
 }
 
 function get_last_modified_timestamp() {
@@ -158,27 +291,61 @@ function get_last_modified_timestamp() {
 }
 
 function is_new() {
-	$GREP $1 $BLOG_LOCK > /dev/null
-	if [ ! $? -eq 0 ]; then
-		return 0 # is new
-	else
-		return 1
-	fi
+  local filename_sum=$1
+  local i
+  for (( i=0; i<${#LOCK_FN_SUMS[@]}; i++ )); do
+    if [[ ${LOCK_FN_SUMS[i]} == "$filename_sum" ]]; then
+      return 1 # not new
+    fi
+  done
+  return 0 # is new
 }
 
 function is_changed() {
-	$GREP "$1" $BLOG_LOCK > /dev/null
-	if [ ! $? -eq 0 ]; then
-		return 0
-	else
-		return 1
-	fi
+  local target=$1
+  local i
+  for (( i=0; i<${#LOCK_FN_SUMS[@]}; i++ )); do
+    if [[ "${LOCK_FN_SUMS[i]} ${LOCK_CONTENT_SUMS[i]}" == "$target" ]]; then
+      return 1 # unchanged
+    fi
+  done
+  return 0 # changed
 }
 
 function get_title() {
-  echo $($GREP -E "^#\s(.*?)" "$1" | \
-    $SED 's/^\#\ \(.*\)/\1/' | \
-    $SED -r 's/\\(.)/\1/g' )
+  local line rest out="" ch i len unescaped
+  local re='^#[[:space:]](.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ $re ]]; then
+      if [[ $line == "# "* ]]; then
+        rest=${line#\# }
+      else
+        rest=$line
+      fi
+      if [[ $rest == *\\* ]]; then
+        unescaped=""
+        len=${#rest}
+        i=0
+        while (( i < len )); do
+          ch=${rest:i:1}
+          if [[ $ch == "\\" ]] && (( i + 1 < len )); then
+            unescaped+=${rest:i+1:1}
+            (( i += 2 ))
+          else
+            unescaped+=$ch
+            (( i += 1 ))
+          fi
+        done
+        rest=$unescaped
+      fi
+      if [[ -n $out ]]; then
+        out+=" $rest"
+      else
+        out=$rest
+      fi
+    fi
+  done < "$1"
+  printf '%s\n' "$out"
 }
 
 function get_page_old_url() {

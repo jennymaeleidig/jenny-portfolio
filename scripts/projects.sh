@@ -19,7 +19,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 # Whether a field is part of the record. Lists have their own accessors.
 project_known_field() {
   case $1 in
-    slug | title | blurb | blurb_text | year | status | category | cover | order | publication | featured | publishable)
+    slug | title | blurb | blurb_text | year | status | category | cover | cover_width | cover_height | order | publication | featured | publishable)
       return 0
       ;;
     links | tags)
@@ -44,6 +44,8 @@ project_field_value() {
     status) printf '%s' "${META_STATUS:-}" ;;
     category) printf '%s' "${META_CATEGORY:-}" ;;
     cover) printf '%s' "${META_COVER:-}" ;;
+    cover_width) printf '%s' "${META_COVER_WIDTH:-}" ;;
+    cover_height) printf '%s' "${META_COVER_HEIGHT:-}" ;;
     order) printf '%s' "${META_ORDER:-}" ;;
     publication) printf '%s' "${META_PUBLICATION:-}" ;;
     featured) printf '%s' "${META_FEATURED:-}" ;;
@@ -73,10 +75,12 @@ project_records() {
       status) cols+=(5) ;;
       category) cols+=(6) ;;
       cover) cols+=(7) ;;
-      order) cols+=(8) ;;
-      publication) cols+=(9) ;;
-      featured) cols+=(10) ;;
-      publishable) cols+=(11) ;;
+      cover_width) cols+=(8) ;;
+      cover_height) cols+=(9) ;;
+      order) cols+=(10) ;;
+      publication) cols+=(11) ;;
+      featured) cols+=(12) ;;
+      publishable) cols+=(13) ;;
       *)
         project_known_field "$field" || return 1
         ;;
@@ -125,7 +129,8 @@ project_records() {
   # source each sidecar in-process with local META_* variables, project fields
   # directly without per-field subshells, and sort once.
   local META_SLUG META_TITLE META_BLURB META_BLURB_TEXT META_YEAR META_STATUS
-  local META_CATEGORY META_COVER META_ORDER META_PUBLICATION META_FEATURED
+  local META_CATEGORY META_COVER META_COVER_WIDTH META_COVER_HEIGHT
+  local META_ORDER META_PUBLICATION META_FEATURED
   # shellcheck disable=SC2034 # localized so sourcing sidecars does not leak into caller scope
   local -a META_TAGS META_LINKS
   local pinned sort_order publishable
@@ -139,6 +144,8 @@ project_records() {
     META_STATUS=
     META_CATEGORY=
     META_COVER=
+    META_COVER_WIDTH=
+    META_COVER_HEIGHT=
     META_ORDER=
     META_PUBLICATION=
     META_FEATURED=
@@ -164,6 +171,8 @@ project_records() {
       "$META_STATUS"
       "$META_CATEGORY"
       "$META_COVER"
+      "$META_COVER_WIDTH"
+      "$META_COVER_HEIGHT"
       "$META_ORDER"
       "$META_PUBLICATION"
       "$META_FEATURED"
