@@ -120,12 +120,23 @@ shell_quote() {
   printf "%s'" "$out"
 }
 
+# Escape HTML/XML text without spawning sed. Unquoted \& in the replacement
+# keeps & literal on both Bash 3.2 and Bash 5.2+ (with or without
+# patsub_replacement). Prefixed locals avoid shadowing the caller's target
+# variable, and printf -v keeps Bash 3.2 compatibility without nameref.
+_html_escape() {
+  local __he_out=$1 __he_text=${2-}
+  __he_text=${__he_text//&/\&amp;}
+  __he_text=${__he_text//</\&lt;}
+  __he_text=${__he_text//>/\&gt;}
+  __he_text=${__he_text//\"/\&quot;}
+  printf -v "$__he_out" '%s' "$__he_text"
+}
+
 html_escape() {
-  printf '%s' "$1" | sed \
-    -e 's/&/\&amp;/g' \
-    -e 's/</\&lt;/g' \
-    -e 's/>/\&gt;/g' \
-    -e 's/"/\&quot;/g'
+  local __he_result
+  _html_escape __he_result "${1-}"
+  printf '%s' "$__he_result"
 }
 
 # The attribute marking the current page in a link bar, or nothing when the
