@@ -5,11 +5,31 @@
  * its resize and navigation updates can be tested directly.
  */
 
-// Mirrors the surviving narrow-screen stacked CSS in assets/site.css.
-const NARROW_QUERY = "(max-width: 560px)";
-const TOGGLE_MIN_WIDTH = 24;
+// Keep these in step with assets/site.css; tests/layout.test.mjs guards drift.
+export const NARROW_QUERY = "(max-width: 560px)";
+export const TOGGLE_MIN_WIDTH = 24;
 const REM_FALLBACK = 16;
 const TOLERANCE = 0.5;
+
+const REGION_KINDS = [
+  {
+    selector: ".site-header",
+    textElements: (region) => {
+      const nav = region.querySelector("nav");
+      return nav ? [...nav.querySelectorAll("a")] : [];
+    },
+    gapContainer: (region) => region.querySelector("nav"),
+  },
+  {
+    selector: ".site-footer",
+    textElements: (region) => [
+      ...region.querySelectorAll("a"),
+      ...region.querySelectorAll(".site-separator"),
+      ...region.querySelectorAll(".site-location"),
+    ],
+    gapContainer: (region) => region,
+  },
+];
 
 /**
  * @param {object} deps
@@ -30,6 +50,7 @@ export function createLayoutController({
     typeof window.matchMedia === "function"
       ? window.matchMedia(NARROW_QUERY)
       : null;
+  /** @type {Array<{ element: Element, kind: (typeof REGION_KINDS)[number] }>} */
   const regions = [];
 
   function styleOf(element) {
@@ -43,24 +64,9 @@ export function createLayoutController({
     return Number.isFinite(value) ? value : fallback;
   }
 
-  function textElements(region) {
-    if (region.classList.contains("site-header")) {
-      const nav = region.querySelector("nav");
-      return nav ? [...nav.querySelectorAll("a")] : [];
-    }
-    return [
-      ...region.querySelectorAll("a"),
-      ...region.querySelectorAll(".site-separator"),
-      ...region.querySelectorAll(".site-location"),
-    ];
-  }
-
   function stripWidth(strip) {
     if (!strip) return 0;
-    const children = strip.children
-      ? [...strip.children]
-      : [...strip.childNodes].filter((child) => child?.classList);
-    const squares = children.filter(
+    const squares = [...strip.children].filter(
       (child) => !child.classList?.contains("wheel-viewport"),
     );
     if (squares.length === 0) return strip.getBoundingClientRect().width;
@@ -70,22 +76,19 @@ export function createLayoutController({
     );
   }
 
-  function isStacked(region) {
+  function isStacked({ element, kind }) {
     if (narrow?.matches) return true;
-    const regionWidth = region.getBoundingClientRect().width;
+    const regionWidth = element.getBoundingClientRect().width;
     if (!regionWidth) return false;
 
-    const strip = region.querySelector(".palette-strip");
+    const strip = element.querySelector(".palette-strip");
     const rootStyle = styleOf(document.documentElement);
     const rem = px(rootStyle, "fontSize", REM_FALLBACK) || REM_FALLBACK;
     const available = regionWidth - stripWidth(strip) - TOGGLE_MIN_WIDTH - rem;
 
-    const pieces = textElements(region);
+    const pieces = kind.textElements(element);
     if (pieces.length === 0) return false;
-    const gapContainer = region.classList.contains("site-header")
-      ? region.querySelector("nav")
-      : region;
-    const gap = px(styleOf(gapContainer), "columnGap", 0);
+    const gap = px(styleOf(kind.gapContainer(element)), "columnGap", 0);
     const textWidth =
       pieces.reduce(
         (sum, piece) => sum + piece.getBoundingClientRect().width,
@@ -98,8 +101,8 @@ export function createLayoutController({
 
   function update() {
     for (const region of regions) {
-      if (isStacked(region)) region.setAttribute("data-stacked", "");
-      else region.removeAttribute("data-stacked");
+      if (isStacked(region)) region.element.setAttribute("data-stacked", "");
+      else region.element.removeAttribute("data-stacked");
     }
   }
 
@@ -111,16 +114,16 @@ export function createLayoutController({
   function bind() {
     resizeObserver?.disconnect();
     regions.length = 0;
-    for (const selector of [".site-header", ".site-footer"]) {
-      for (const region of document.querySelectorAll(selector)) {
-        regions.push(region);
+    for (const kind of REGION_KINDS) {
+      for (const element of document.querySelectorAll(kind.selector)) {
+        regions.push({ element, kind });
       }
     }
     if (resizeObserver) {
-      for (const region of regions) {
-        resizeObserver.observe(region);
-        const strip = region.querySelector(".palette-strip");
-        const toggle = region.querySelector(".sky-toggle");
+      for (const { element } of regions) {
+        resizeObserver.observe(element);
+        const strip = element.querySelector(".palette-strip");
+        const toggle = element.querySelector(".sky-toggle");
         if (strip) resizeObserver.observe(strip);
         if (toggle) resizeObserver.observe(toggle);
       }
@@ -128,11 +131,13 @@ export function createLayoutController({
     update();
   }
 
-  const onResize = () => (resizeObserver ? undefined : update());
+  function onWindowResize() {
+    if (!resizeObserver) update();
+  }
   const onSync = () => bind();
 
   bind();
-  window.addEventListener("resize", onResize);
+  window.addEventListener("resize", onWindowResize);
   document.addEventListener("sky-sync", onSync);
   narrow?.addEventListener?.("change", update);
   if (document.fonts?.ready?.then) {
@@ -141,7 +146,7 @@ export function createLayoutController({
 
   function destroy() {
     resizeObserver?.disconnect();
-    window.removeEventListener("resize", onResize);
+    window.removeEventListener("resize", onWindowResize);
     document.removeEventListener("sky-sync", onSync);
     narrow?.removeEventListener?.("change", update);
   }

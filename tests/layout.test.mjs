@@ -5,8 +5,12 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FakeDocument, FakeElement, FakeEvent } from "./support/dom.mjs";
-import { createLayoutController } from "../assets/layout-controller.mjs";
+import { FakeElement, FakeEvent, createBrowserEnv } from "./support/dom.mjs";
+import {
+  NARROW_QUERY,
+  TOGGLE_MIN_WIDTH,
+  createLayoutController,
+} from "../assets/layout-controller.mjs";
 import { root } from "./support/site.mjs";
 
 function rect(width) {
@@ -38,10 +42,14 @@ function makeStrip(squareWidth = 20) {
   return strip;
 }
 
-function makeToggle() {
-  const toggle = new FakeElement("button", { className: "sky-toggle" });
-  toggle._rect = rect(24);
-  return toggle;
+function makeToggleRow() {
+  const row = new FakeElement("span", { className: "sky-toggle-row" });
+  for (let index = 0; index < 6; index += 1) {
+    const toggle = new FakeElement("button", { className: "sky-toggle" });
+    toggle._rect = rect(24);
+    row.append(toggle);
+  }
+  return row;
 }
 
 function makeNav() {
@@ -57,7 +65,7 @@ function makeNav() {
 function makeHeader(regionWidth = 600) {
   const header = makeRegion("header", "site-header");
   header._rect = rect(regionWidth);
-  header.append(makeNav(), makeToggle(), makeStrip());
+  header.append(makeNav(), makeToggleRow(), makeStrip());
   return header;
 }
 
@@ -70,16 +78,11 @@ function makeFooter(regionWidth = 600) {
   separator._rect = rect(10);
   const location = new FakeElement("span", { className: "site-location" });
   location._rect = rect(80);
-  footer.append(email, separator, location, makeStrip(), makeToggle());
+  footer.append(email, separator, location, makeStrip(), makeToggleRow());
   return footer;
 }
 
 function mount({ header, footer, narrow = false } = {}) {
-  const document = new FakeDocument();
-  const headerEl = header ?? makeHeader();
-  const footerEl = footer ?? makeFooter();
-  document.body.append(headerEl, footerEl);
-
   const observers = [];
   class FakeResizeObserver {
     constructor(callback) {
@@ -97,29 +100,13 @@ function mount({ header, footer, narrow = false } = {}) {
     }
   }
 
-  const media = {
-    matches: narrow,
-    listeners: [],
-    addEventListener(type, fn) {
-      if (type === "change") this.listeners.push(fn);
-    },
-    removeEventListener(type, fn) {
-      this.listeners = this.listeners.filter((listener) => listener !== fn);
-    },
-    setMatches(next) {
-      this.matches = next;
-      for (const listener of this.listeners) {
-        listener(new FakeEvent("change", { target: this }));
-      }
-    },
-  };
-
-  const window = {
-    ResizeObserver: FakeResizeObserver,
-    matchMedia: () => media,
-    addEventListener() {},
-    removeEventListener() {},
-  };
+  const env = createBrowserEnv({
+    mediaMatches: { [NARROW_QUERY]: narrow },
+    withIntersectionObserver: false,
+  });
+  const headerEl = header ?? makeHeader();
+  const footerEl = footer ?? makeFooter();
+  env.document.body.append(headerEl, footerEl);
 
   const getComputedStyle = () => ({
     fontSize: "16px",
@@ -127,18 +114,18 @@ function mount({ header, footer, narrow = false } = {}) {
   });
 
   const controller = createLayoutController({
-    document,
-    window,
+    document: env.document,
+    window: env.window,
     ResizeObserver: FakeResizeObserver,
     getComputedStyle,
   });
 
   return {
-    document,
+    document: env.document,
     header: headerEl,
     footer: footerEl,
     observers,
-    media,
+    media: env.window.matchMedia(NARROW_QUERY),
     controller,
     resize() {
       for (const observer of observers) {
@@ -193,10 +180,23 @@ test("a resize flips only the region whose width crossed the threshold", () => {
 
 test("a client-side navigation header swap is re-observed", () => {
   const env = mount({ narrow: false });
-  env.header.replaceChildren(makeNav(), makeToggle(), makeStrip());
+  env.header.replaceChildren(makeNav(), makeToggleRow(), makeStrip());
   env.header._rect = rect(300);
   env.document.dispatchEvent(new FakeEvent("sky-sync"));
   assert.equal(env.header.hasAttribute("data-stacked"), true);
+  env.controller.destroy();
+});
+
+test("a footer whose stacked toggle spans the row still unstacks when widened", () => {
+  const footer = makeFooter(300);
+  const env = mount({ footer });
+  assert.equal(env.footer.hasAttribute("data-stacked"), true);
+  // Once stacked, CSS makes the footer toggle full-width; that must not feed
+  // back into the measurement and trap the footer stacked forever.
+  env.footer.querySelector(".sky-toggle")._rect = rect(300);
+  env.footer._rect = rect(700);
+  env.resize();
+  assert.equal(env.footer.hasAttribute("data-stacked"), false);
   env.controller.destroy();
 });
 
@@ -208,7 +208,7 @@ test("the navigation entry point boots the layout controller too", () => {
   );
 });
 
-test("the shell renders six synced toggles in a row wrapper for each region", () => {
+test("the shell renders six toggles with one accessible control per region", () => {
   const out = execFileSync(
     "/bin/bash",
     ["-c", 'source "$1"; sky_toggle', "_", join(root, "layouts", "shell.sh")],
@@ -230,51 +230,110 @@ test("the shell renders six synced toggles in a row wrapper for each region", ()
   assert.match(out, /<\/span>$/);
 });
 
+function normalize(text) {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function declarations(body) {
+  const result = {};
+  const cleaned = body.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const part of cleaned.split(";")) {
+    const index = part.indexOf(":");
+    if (index < 0) continue;
+    result[part.slice(0, index).trim()] = normalize(part.slice(index + 1));
+  }
+  return result;
+}
+
+function findRule(css, selector) {
+  const target = normalize(selector);
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (normalize(match[1]) === target) return declarations(match[2]);
+  }
+  throw new Error(`missing CSS rule: ${target}`);
+}
+
+test("the layout constants match the stylesheet", () => {
+  const css = readFileSync(join(root, "assets", "site.css"), "utf8");
+  const breakpoints = [
+    ...css.matchAll(/@media screen and \(max-width: (\d+px)\)/g),
+  ].map((match) => `(max-width: ${match[1]})`);
+  assert.ok(
+    breakpoints.includes(NARROW_QUERY),
+    `stylesheet declares the controller's narrow breakpoint ${NARROW_QUERY}`,
+  );
+  assert.equal(
+    findRule(css, ".sky-toggle")["min-width"],
+    `${TOGGLE_MIN_WIDTH}px`,
+  );
+});
+
 test("stacked regions show all six toggles in a centered row between text and palette", () => {
   const css = readFileSync(join(root, "assets", "site.css"), "utf8");
-  assert.match(
+
+  const extraDesktop = findRule(
     css,
-    /\.sky-toggle-row > \.sky-toggle \+ \.sky-toggle\s*\{\s*display:\s*none;/s,
-    "desktop keeps only the first toggle visible",
+    ".sky-toggle-row > .sky-toggle + .sky-toggle",
   );
-  assert.match(
+  assert.equal(
+    extraDesktop.display,
+    "none",
+    "desktop shows only the first toggle",
+  );
+
+  const header = findRule(css, ".site-header[data-stacked]");
+  assert.equal(header["flex-direction"], "column");
+  assert.equal(header.gap, "0");
+  assert.equal(header["padding-right"], "0");
+
+  const footer = findRule(css, ".site-footer[data-stacked]");
+  assert.equal(footer["row-gap"], "0");
+  assert.equal(footer["padding-left"], "0");
+
+  const strips = findRule(
     css,
-    /\.site-header\[data-stacked\]\s*\{[^}]*flex-direction:\s*column[^}]*gap:\s*0[^}]*padding-right:\s*0/s,
-    "stacked header clears the strip's reserved gutter and spaces with margins",
+    ".site-header[data-stacked] .palette-strip, .site-footer[data-stacked] .palette-strip",
   );
-  assert.match(
+  assert.equal(strips.position, "relative");
+  assert.equal(strips.inset, "auto");
+  assert.equal(strips["justify-content"], "space-between");
+
+  const headerStrip = findRule(
     css,
-    /\.site-footer\[data-stacked\]\s*\{[^}]*row-gap:\s*0[^}]*padding-left:\s*0/s,
-    "stacked footer clears the strip's reserved gutter",
+    ".site-header[data-stacked] .palette-strip",
   );
-  assert.match(
+  assert.equal(headerStrip["margin-top"], "0");
+
+  const footerStrip = findRule(
     css,
-    /\.site-header\[data-stacked\] \.palette-strip,\s*\n\.site-footer\[data-stacked\] \.palette-strip\s*\{[^}]*position:\s*relative[^}]*inset:\s*auto[^}]*justify-content:\s*space-between/s,
-    "stacked strips become full-width bands",
+    ".site-footer[data-stacked] .palette-strip",
   );
-  assert.match(
+  assert.equal(footerStrip.order, "-2");
+  assert.equal(footerStrip["margin-bottom"], "0");
+
+  const rows = findRule(
     css,
-    /\.site-header\[data-stacked\] \.palette-strip\s*\{[^}]*margin-top:\s*0/s,
-    "header strip drops its old margin so the toggle row's margins are symmetric",
+    ".site-header[data-stacked] .sky-toggle-row, .site-footer[data-stacked] .sky-toggle-row",
   );
-  assert.match(
+  assert.equal(rows.display, "flex");
+  assert.equal(rows["justify-content"], "space-between");
+  assert.equal(rows["margin-block"], "calc(var(--line-height) / 6)");
+
+  const footerRow = findRule(css, ".site-footer[data-stacked] .sky-toggle-row");
+  assert.equal(footerRow.order, "-1");
+  assert.equal(footerRow.flex, "0 0 100%");
+  assert.equal(
+    footerRow["margin-bottom"],
+    "calc(var(--line-height) / 6 - 3px)",
+  );
+
+  const toggles = findRule(
     css,
-    /\.site-footer\[data-stacked\] \.palette-strip\s*\{[^}]*order:\s*-2[^}]*margin-bottom:\s*0/s,
-    "footer strip moves above the toggle row",
+    ".site-header[data-stacked] .sky-toggle-row .sky-toggle:not([hidden]), .site-footer[data-stacked] .sky-toggle-row .sky-toggle:not([hidden])",
   );
-  assert.match(
-    css,
-    /\.site-header\[data-stacked\] \.sky-toggle-row,\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between[^}]*margin-block:\s*calc\(var\(--line-height\) \/ 6\)/s,
-    "the six-toggle row sits between text and strip with equal vertical breathing room",
-  );
-  assert.match(
-    css,
-    /\.site-footer\[data-stacked\] \.sky-toggle-row\s*\{[^}]*order:\s*-1[^}]*flex:\s*0 0 100%[^}]*margin-bottom:\s*calc\(var\(--line-height\) \/ 6 - 3px\)/s,
-    "footer toggle row takes its own line and offsets the text line's extra leading",
-  );
-  assert.match(
-    css,
-    /\.site-header\[data-stacked\] \.sky-toggle-row \.sky-toggle:not\(\[hidden\]\),\s*\n\.site-footer\[data-stacked\] \.sky-toggle-row \.sky-toggle:not\(\[hidden\]\)\s*\{[^}]*position:\s*relative[^}]*inset:\s*auto[^}]*display:\s*inline-flex[^}]*align-self:\s*center/s,
-    "stacked toggles sit in the row rather than at the desktop coordinates",
-  );
+  assert.equal(toggles.position, "relative");
+  assert.equal(toggles.inset, "auto");
+  assert.equal(toggles.display, "inline-flex");
+  assert.equal(toggles["align-self"], "center");
 });

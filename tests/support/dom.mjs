@@ -196,6 +196,10 @@ export class FakeElement extends FakeEventTarget {
     }
   }
 
+  get children() {
+    return this.childNodes;
+  }
+
   replaceChildren(...nodes) {
     for (const child of this.childNodes) {
       child.parentNode = null;
