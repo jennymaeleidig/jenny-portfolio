@@ -79,11 +79,16 @@ export function planTurn(pitch, outgoing, role) {
   };
 }
 
-const clamp01 = (value) => Math.min(1, Math.max(0, value));
-const smoothstep = (value) => {
+/** Clamp a number to [0, 1], propagating NaN. */
+export function clamp01(value) {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Smoothstep over [0, 1], clamped outside it. Zero slope at both ends. */
+export function smoothstep(value) {
   const t = clamp01(value);
   return t * t * (3 - 2 * t);
-};
+}
 const easeOutCubic = (value) => 1 - (1 - value) ** 3;
 const easeInOutCubic = (value) =>
   value < 0.5 ? 4 * value ** 3 : 1 - (-2 * value + 2) ** 3 / 2;

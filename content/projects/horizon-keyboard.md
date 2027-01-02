@@ -2,7 +2,7 @@
 year: 2026
 status: shipped
 category: hardware
-cover: /assets/projects/horizon-keyboard/cover.jpg
+cover: /assets/projects/horizon-keyboard/cover.webp
 tags:
   - mechanical keyboard
   - soldering

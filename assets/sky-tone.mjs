@@ -5,7 +5,9 @@
  * import another layer.
  */
 
-import { TURN_MS } from "./wheel-core.mjs";
+import { TURN_MS, clamp01, smoothstep } from "./wheel-core.mjs";
+
+export { clamp01, smoothstep };
 
 /** The canonical sky ramp, lightest first. Matches the --sky-* tokens. */
 export const RAMP = Object.freeze([
@@ -29,19 +31,6 @@ export const DARK_RAMP = Object.freeze([
  * finish as one gesture. The stylesheet carries the same time; a test pins it.
  */
 export const TRANSITION_MS = TURN_MS;
-
-export function clamp01(value) {
-  if (value < 0) return 0;
-  if (value > 1) return 1;
-  return value;
-}
-
-/** Smoothstep over [0, 1], clamped outside it. Zero slope at both ends, so a
- * crossing settles rather than starting and stopping hard. */
-export function smoothstep(value) {
-  const t = clamp01(value);
-  return t * t * (3 - 2 * t);
-}
 
 /**
  * The eased mix between two crossings, `elapsed` milliseconds in. At or past
