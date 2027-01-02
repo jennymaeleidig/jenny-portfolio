@@ -1002,7 +1002,7 @@ main > :last-child > :last-child {
     0px,
     calc(var(--notch-size) + (100% - 7 * var(--notch-size)) / 12 - 12px)
   );
-  margin-block: calc(var(--line-height) / 4);
+  margin-block: calc(var(--line-height) / 6);
 }
 
 .site-footer[data-stacked] .sky-toggle-row {
@@ -1012,7 +1012,7 @@ main > :last-child > :last-child {
   /* The footer text sits inside its 24px line box with ~3px more leading than
      the strip's bottom tap padding, so trim the text-facing margin by 3px to
      equalize the visible gaps above and below the icon row. */
-  margin-bottom: calc(var(--line-height) / 4 - 3px);
+  margin-bottom: calc(var(--line-height) / 6 - 3px);
 }
 
 .site-header[data-stacked] .sky-toggle-row .sky-toggle,
